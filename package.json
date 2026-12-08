@@ -1,0 +1,12 @@
+{
+  "name": "xiaoqibox",
+  "version": "1.0.0",
+  "description": "XiaoqiBox - 欢迎使用小七电视面板",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.0"
+  }
+}

@@ -1,0 +1,13 @@
+version: '3.8'
+services:
+  xiaoqibox:
+    build: .
+    # image: becauseyour/xiaoqibox:latest
+    container_name: xiaoqibox
+    restart: unless-stopped
+    ports:
+      - "7811:7811"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - TZ=Asia/Shanghai

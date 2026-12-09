@@ -32,8 +32,8 @@ COPY . .
 # 数据目录
 VOLUME /app/data
 
-# 暴露端口（默认7811，与用户示例一致）
-EXPOSE 7811
+# 暴露端口（默认7812，避免与OmniBox 7023/7811 冲突）
+EXPOSE 7812
 
 # 启动时输出欢迎信息
 CMD ["sh", "-c", "echo '欢迎使用xiaoqibox' && node src/index.js"]

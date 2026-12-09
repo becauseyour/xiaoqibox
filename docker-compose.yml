@@ -7,11 +7,11 @@ services:
     container_name: xiaoqibox
     restart: unless-stopped
     ports:
-      - "7811:7811"
+      - "7812:7812"
     volumes:
       - ./data:/app/data
     environment:
       - TZ=Asia/Shanghai
-      - PORT=7811
+      - PORT=7812
       - NODE_ENV=production
     # 全局依赖已在镜像中预装，无需额外安装

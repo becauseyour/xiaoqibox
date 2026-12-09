@@ -2,7 +2,7 @@
 
 欢迎使用 XiaoQiBox！
 
-一站式影视聚合面板，参考 OmniBox 设计，专为影视源管理、网盘个人使用与订阅接口生成优化。
+一站式影视聚合面板，参考 OmniBox 设计，专为影视源管理、网盘个人使用与 OK影视 / TVBox 订阅接口生成优化。
 
 ## 特点
 
@@ -14,6 +14,12 @@
   - **使用本地配置**：订阅者使用自己客户端本地配置的网盘。
 - **接口生成**：完美支持 TVBox、OK影视、猫影视等订阅接口，一键生成配置链接。
 - **兼容 OmniBox 爬虫**：可直接导入 [OmniBox-Spider](https://github.com/Silent1566/OmniBox-Spider) 或你的 [OmniBox-becauseyou](https://github.com/becauseyour/OmniBox-becauseyou) 源。
+
+## 端口说明
+
+默认端口 **7812**（避免与 OmniBox 常用的 7023 以及示例 7811 冲突）。
+
+如需修改，请同时调整 Dockerfile、docker-compose.yml 和环境变量 PORT。
 
 ## 快速部署
 
@@ -28,13 +34,13 @@ docker compose up -d --build
 docker run -d \
   --name xiaoqibox \
   --restart unless-stopped \
-  -p 7811:7811 \
+  -p 7812:7812 \
   -v $(pwd)/data:/app/data \
   -e TZ=Asia/Shanghai \
   xiaoqibox:latest
 ```
 
-访问：`http://你的IP:7811`
+访问：`http://你的IP:7812`
 
 默认无需密码（可在面板设置）。
 
@@ -50,8 +56,8 @@ docker run -d \
 
 ### 订阅链接示例
 
-- 共享网盘：`http://ip:7811/sub/xxx?netdisk=share`
-- 本地网盘：`http://ip:7811/sub/xxx?netdisk=local`
+- 共享网盘：`http://ip:7812/sub/xxx?netdisk=share`
+- 本地网盘：`http://ip:7812/sub/xxx?netdisk=local`
 
 生成的配置兼容标准 TVBox / OK影视 接口格式。
 
@@ -63,9 +69,7 @@ xiaoqibox/
 ├── docker-compose.yml
 ├── package.json
 ├── src/
-│   ├── index.js          # 主服务
-│   ├── db.js             # 数据存储
-│   └── subscription.js   # 订阅接口生成
+│   └── index.js          # 主服务
 ├── public/               # 面板前端
 │   └── index.html
 └── data/                 # 持久化数据（挂载）
@@ -81,4 +85,4 @@ xiaoqibox/
 - OmniBox-Spider
 - 你的 OmniBox-becauseyou 源仓库
 
-欢迎贡献！
+欢迎贡献！以后由我维护。

@@ -22,9 +22,9 @@ ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true \
 
 WORKDIR /app
 
-# 复制依赖文件并安装
+# 复制依赖文件并安装（使用 npm install 避免必须有完整 lockfile）
 COPY package*.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+RUN npm install --omit=dev && npm cache clean --force
 
 # 复制源码
 COPY . .

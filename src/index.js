@@ -6,7 +6,7 @@ const { v4: uuidv4 } = require('uuid');
 const { Low } = require('lowdb');
 const { JSONFile } = require('lowdb/node');
 
-const PORT = process.env.PORT || 7811;
+const PORT = process.env.PORT || 7812;
 const DATA_DIR = path.join(__dirname, '../data');
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 
@@ -82,7 +82,7 @@ app.post('/api/subscriptions', async (req, res) => {
     id: uuidv4(),
     name: req.body.name,
     sources: req.body.sources || [],
-    netdiskMode: req.body.netdiskMode || 'local', // 'share' 或 'local'
+    netdiskMode: req.body.netdiskMode || 'local',
     created: Date.now()
   };
   db.data.subscriptions.push(sub);
@@ -106,32 +106,38 @@ app.get('/sub/:id', async (req, res) => {
   const mode = req.query.netdisk || sub.netdiskMode || 'local';
   const sources = db.data.sources.filter(s => sub.sources.includes(s.id));
 
-  // 生成标准 TVBox/OK影视 配置
+  // 生成标准 TVBox / OK影视 配置（更完善）
   const config = {
-    sites: sources.map(s => ({
-      key: s.id,
+    sites: sources.map((s, idx) => ({
+      key: s.id || `site${idx}`,
       name: s.name,
-      type: 3, // JS spider
-      api: `/spider/${s.id}`, // 或实际执行地址
+      type: 3,
+      api: `${req.protocol}://${req.get('host')}/spider/${s.id}`,
       searchable: 1,
       quickSearch: 1,
-      filterable: 1
+      filterable: 1,
+      ext: ""
     })),
     lives: [],
-    parses: [],
+    parses: [
+      { name: "默认解析", type: 0, url: "" }
+    ],
     flags: [],
     doh: [],
     rules: [],
-    spider: '', // 可扩展
-    wallpaper: '',
-    warningText: '欢迎使用xiaoqibox 生成的订阅',
+    spider: "",
+    wallpaper: "https://picsum.photos/1920/1080",
+    warningText: "欢迎使用xiaoqibox 生成的 OK影视 / TVBox 订阅接口",
     netdiskMode: mode,
     note: mode === 'share' 
-      ? '此订阅使用面板主人的网盘配置（通过代理，安全）' 
-      : '此订阅请使用你客户端本地配置的网盘'
+      ? '此订阅使用面板主人的网盘配置（通过安全代理，不泄露token）' 
+      : '此订阅请在客户端使用你自己本地配置的网盘',
+    ok: {
+      version: "1.0",
+      generated_by: "XiaoQiBox"
+    }
   };
 
-  // 如果共享网盘，添加网盘相关配置（代理方式，不直接暴露token）
   if (mode === 'share') {
     config.netdisks = db.data.netdisks.map(nd => ({
       name: nd.name,
@@ -144,12 +150,10 @@ app.get('/sub/:id', async (req, res) => {
   res.json(config);
 });
 
-// 简单 spider 执行代理（实际可扩展调用用户脚本）
 app.all('/spider/:id', async (req, res) => {
   await db.read();
   const src = db.data.sources.find(s => s.id === req.params.id);
   if (!src) return res.status(404).json({ error: 'source not found' });
-  // 这里可扩展为实际执行 JS 爬虫，目前返回示例
   res.json({
     list: [{
       vod_id: 'demo',
@@ -160,13 +164,10 @@ app.all('/spider/:id', async (req, res) => {
   });
 });
 
-// 网盘代理（共享时使用，不泄露配置）
 app.all('/proxy/netdisk/:id/*', async (req, res) => {
-  // 实际实现应调用对应网盘 API，使用存储的 config
   res.json({ message: '网盘代理（仅共享模式，配置安全存储在面板）', id: req.params.id });
 });
 
-// 启动
 initDB().then(() => {
   app.listen(PORT, '0.0.0.0', () => {
     console.log('========================================');

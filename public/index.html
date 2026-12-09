@@ -39,6 +39,7 @@
       <h2>欢迎使用xiaoqibox</h2>
       <p style="font-size:1.2rem; margin:15px 0;">全局依赖已预装，开箱即用，无需自己安装。</p>
       <p>网盘仅供自己使用。生成订阅时可选：让别人用你的网盘配置，或使用他们本地配置。</p>
+      <p style="margin-top:20px; font-size:1.1rem;">专为影视聚合与 <strong>OK影视 / TVBox</strong> 接口生成优化。默认端口 7812。</p>
     </div>
 
     <div id="sources" class="card" style="display:none;">
@@ -94,17 +95,14 @@
     }
 
     function render() {
-      // 源列表
       document.getElementById('srcList').innerHTML = data.sources.map(s => 
         `<div class="list-item">${s.name} <button onclick="delSource('${s.id}')">删除</button></div>`
       ).join('') || '<p>暂无源，请添加或从 OmniBox-Spider 导入</p>';
 
-      // 网盘
       document.getElementById('ndList').innerHTML = data.netdisks.map(n => 
         `<div class="list-item">${n.name} (${n.type})</div>`
       ).join('') || '<p>暂无网盘配置</p>';
 
-      // 订阅
       document.getElementById('subList').innerHTML = data.subscriptions.map(s => {
         const mode = s.netdiskMode === 'share' ? '共享我的网盘' : '本地配置';
         const link = `${location.origin}/sub/${s.id}?netdisk=${s.netdiskMode}`;
@@ -117,7 +115,6 @@
         </div>`;
       }).join('') || '<p>暂无订阅</p>';
 
-      // 源选择
       document.getElementById('srcCheck').innerHTML = data.sources.map(s => 
         `<label><input type="checkbox" value="${s.id}"> ${s.name}</label><br>`
       ).join('') || '<p>请先添加源</p>';

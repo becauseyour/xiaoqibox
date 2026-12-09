@@ -1,1 +1,174 @@
-PLACEHOLDER_HTML
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>XiaoQiBox - 欢迎使用</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0f1419; color: #e6e6e6; }
+    header { background: linear-gradient(135deg, #1a73e8, #0d47a1); padding: 20px; text-align: center; }
+    header h1 { font-size: 2.2rem; margin-bottom: 8px; }
+    header p { opacity: 0.9; }
+    nav { background: #1e1e1e; padding: 10px; display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+    nav button { background: #2d2d2d; color: white; border: none; padding: 8px 16px; border-radius: 6px; cursor: pointer; font-size: 0.95rem; }
+    nav button.active, nav button:hover { background: #1a73e8; }
+    main { max-width: 1200px; margin: 20px auto; padding: 0 20px; }
+    .card { background: #1e1e1e; border-radius: 12px; padding: 20px; margin-bottom: 20px; }
+    .welcome { text-align: center; padding: 50px 20px; }
+    .welcome h2 { font-size: 2.4rem; color: #1a73e8; margin-bottom: 15px; }
+    input, textarea, select { width: 100%; padding: 10px; margin: 8px 0; background: #2d2d2d; border: 1px solid #444; color: white; border-radius: 6px; }
+    button.primary { background: #1a73e8; color: white; border: none; padding: 10px 18px; border-radius: 6px; cursor: pointer; margin: 4px; }
+    .list-item { background: #2d2d2d; padding: 12px; margin: 8px 0; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; }
+    .sub-link { color: #4fc3f7; word-break: break-all; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; }
+    .row > * { flex: 1; min-width: 200px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>XiaoQiBox</h1>
+    <p>一站式影视聚合 · 网盘个人使用 · OK影视/TVBox 接口生成</p>
+  </header>
+  <nav>
+    <button class="active" onclick="showTab('welcome')">欢迎</button>
+    <button onclick="showTab('sources')">源管理</button>
+    <button onclick="showTab('parses')">解析规则</button>
+    <button onclick="showTab('lives')">直播源</button>
+    <button onclick="showTab('netdisk')">网盘管理</button>
+    <button onclick="showTab('sub')">订阅管理</button>
+    <button onclick="showTab('test')">搜索测试</button>
+    <button onclick="showTab('settings')">设置</button>
+  </nav>
+  <main>
+    <div id="welcome" class="card welcome">
+      <h2>欢迎使用xiaoqibox</h2>
+      <p style="font-size:1.2rem; margin:15px 0;">全局依赖已预装，开箱即用。</p>
+      <p>网盘仅自己使用。订阅可选共享我的网盘或订阅者本地配置。</p>
+      <p style="margin-top:15px;">已支持：解析规则 · 直播源 · GitHub批量导入 · 搜索测试 · 配置备份 · 安全沙箱爬虫</p>
+      <p style="margin-top:10px; opacity:0.8;">默认端口 7812</p>
+    </div>
+    <div id="sources" class="card" style="display:none;">
+      <h3>源管理</h3>
+      <input id="srcName" placeholder="源名称">
+      <textarea id="srcCode" placeholder="JS 爬虫代码" rows="5"></textarea>
+      <button class="primary" onclick="addSource()">添加源</button>
+      <hr style="margin:15px 0; border-color:#444;">
+      <h4>GitHub 批量导入</h4>
+      <input id="ghUrl" placeholder="仓库地址或 raw 链接（支持 OmniBox-Spider）">
+      <input id="ghName" placeholder="前缀名称（可选）">
+      <button class="primary" onclick="importGithub()">批量导入</button>
+      <div id="srcList"></div>
+    </div>
+    <div id="parses" class="card" style="display:none;">
+      <h3>解析规则（parses）</h3>
+      <div class="row">
+        <input id="pName" placeholder="名称">
+        <input id="pUrl" placeholder="解析地址">
+        <select id="pType"><option value="0">JSON</option><option value="1">嗅探</option></select>
+      </div>
+      <button class="primary" onclick="addParse()">添加解析</button>
+      <div id="parseList"></div>
+    </div>
+    <div id="lives" class="card" style="display:none;">
+      <h3>直播源（lives）</h3>
+      <div class="row">
+        <input id="lName" placeholder="名称">
+        <input id="lUrl" placeholder="直播地址 / m3u">
+        <select id="lType"><option value="0">普通</option><option value="1">聚合</option></select>
+      </div>
+      <button class="primary" onclick="addLive()">添加直播</button>
+      <div id="liveList"></div>
+    </div>
+    <div id="netdisk" class="card" style="display:none;">
+      <h3>网盘管理（仅个人使用）</h3>
+      <input id="ndName" placeholder="名称">
+      <select id="ndType">
+        <option value="aliyun">阿里云盘</option>
+        <option value="quark">夸克网盘</option>
+        <option value="baidu">百度网盘</option>
+        <option value="uc">UC网盘</option>
+        <option value="115">115网盘</option>
+      </select>
+      <textarea id="ndConfig" placeholder="配置（token等）" rows="3"></textarea>
+      <button class="primary" onclick="addNetdisk()">添加网盘</button>
+      <div id="ndList"></div>
+    </div>
+    <div id="sub" class="card" style="display:none;">
+      <h3>订阅管理 · 接口生成</h3>
+      <input id="subName" placeholder="订阅名称">
+      <select id="netdiskMode">
+        <option value="local">订阅者本地网盘</option>
+        <option value="share">共享我的网盘（代理）</option>
+      </select>
+      <div id="srcCheck"></div>
+      <button class="primary" onclick="addSub()">创建订阅</button>
+      <div id="subList"></div>
+    </div>
+    <div id="test" class="card" style="display:none;">
+      <h3>搜索测试</h3>
+      <select id="testSrc"></select>
+      <input id="testKw" placeholder="搜索关键词">
+      <button class="primary" onclick="doTest()">测试搜索</button>
+      <pre id="testResult" style="background:#111; padding:15px; margin-top:15px; border-radius:8px; overflow:auto; max-height:400px;"></pre>
+    </div>
+    <div id="settings" class="card" style="display:none;">
+      <h3>设置</h3>
+      <p>面板密码（可选）</p>
+      <input id="pwd" type="password" placeholder="设置密码">
+      <button class="primary" onclick="setPassword()">保存</button>
+      <p id="pwdStatus"></p>
+      <hr style="margin:20px 0; border-color:#444;">
+      <h4>配置备份 / 恢复</h4>
+      <button class="primary" onclick="doBackup()">导出备份</button>
+      <input type="file" id="restoreFile" accept=".json" style="margin:10px 0;">
+      <button class="primary" onclick="doRestore()">恢复备份</button>
+    </div>
+  </main>
+  <script>
+    let data = { sources: [], netdisks: [], subscriptions: [], parses: [], lives: [], settings: {} };
+    async function load() {
+      const r = await fetch('/api/data');
+      if (r.status === 401) {
+        const pwd = prompt('请输入面板密码');
+        if (pwd) data = await (await fetch('/api/data?password=' + encodeURIComponent(pwd))).json();
+      } else data = await r.json();
+      render();
+    }
+    function showTab(id) {
+      document.querySelectorAll('main > div').forEach(el => el.style.display = 'none');
+      document.getElementById(id).style.display = 'block';
+      document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
+      event.target.classList.add('active');
+    }
+    function render() {
+      document.getElementById('srcList').innerHTML = (data.sources||[]).map(s => `<div class="list-item">${s.name} ${s.from==='github'?'(GH)':''} <button onclick="delSource('${s.id}')">删除</button></div>`).join('') || '<p>暂无源</p>';
+      document.getElementById('parseList').innerHTML = (data.parses||[]).map(p => `<div class="list-item">${p.name} <button onclick="delParse('${p.id}')">删除</button></div>`).join('') || '<p>暂无解析</p>';
+      document.getElementById('liveList').innerHTML = (data.lives||[]).map(l => `<div class="list-item">${l.name} <button onclick="delLive('${l.id}')">删除</button></div>`).join('') || '<p>暂无直播</p>';
+      document.getElementById('ndList').innerHTML = (data.netdisks||[]).map(n => `<div class="list-item">${n.name} (${n.type})</div>`).join('') || '<p>暂无网盘</p>';
+      document.getElementById('subList').innerHTML = (data.subscriptions||[]).map(s => {
+        const link = `${location.origin}/sub/${s.id}?netdisk=${s.netdiskMode}`;
+        return `<div class="list-item"><div><strong>${s.name}</strong> (${s.netdiskMode})<br><a class="sub-link" href="${link}" target="_blank">${link}</a></div><button onclick="delSub('${s.id}')">删除</button></div>`;
+      }).join('') || '<p>暂无订阅</p>';
+      document.getElementById('srcCheck').innerHTML = (data.sources||[]).map(s => `<label><input type="checkbox" value="${s.id}"> ${s.name}</label><br>`).join('') || '<p>请先添加源</p>';
+      document.getElementById('testSrc').innerHTML = (data.sources||[]).map(s => `<option value="${s.id}">${s.name}</option>`).join('');
+      document.getElementById('pwdStatus').textContent = data.settings?.password ? '已启用密码' : '未设置密码';
+    }
+    async function addSource() { const name=document.getElementById('srcName').value; const code=document.getElementById('srcCode').value; if(!name) return alert('请填写名称'); await fetch('/api/sources',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,code})}); load(); }
+    async function importGithub() { const url=document.getElementById('ghUrl').value; const name=document.getElementById('ghName').value; if(!url) return alert('请填写链接'); const r=await fetch('/api/sources/import-github',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url,name})}); const j=await r.json(); alert(j.error||`成功导入 ${j.count||0} 个源`); load(); }
+    async function delSource(id) { await fetch('/api/sources/'+id,{method:'DELETE'}); load(); }
+    async function addParse() { const name=document.getElementById('pName').value; const url=document.getElementById('pUrl').value; const type=document.getElementById('pType').value; if(!name) return alert('请填写名称'); await fetch('/api/parses',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,url,type})}); load(); }
+    async function delParse(id) { await fetch('/api/parses/'+id,{method:'DELETE'}); load(); }
+    async function addLive() { const name=document.getElementById('lName').value; const url=document.getElementById('lUrl').value; const type=document.getElementById('lType').value; if(!name) return alert('请填写名称'); await fetch('/api/lives',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,url,type})}); load(); }
+    async function delLive(id) { await fetch('/api/lives/'+id,{method:'DELETE'}); load(); }
+    async function addNetdisk() { const name=document.getElementById('ndName').value; const type=document.getElementById('ndType').value; const config=document.getElementById('ndConfig').value; if(!name) return alert('请填写名称'); await fetch('/api/netdisks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,type,config})}); load(); }
+    async function addSub() { const name=document.getElementById('subName').value; const netdiskMode=document.getElementById('netdiskMode').value; const sources=Array.from(document.querySelectorAll('#srcCheck input:checked')).map(i=>i.value); if(!name||!sources.length) return alert('请填写名称并选择源'); await fetch('/api/subscriptions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,sources,netdiskMode})}); load(); }
+    async function delSub(id) { await fetch('/api/subscriptions/'+id,{method:'DELETE'}); load(); }
+    async function doTest() { const sourceId=document.getElementById('testSrc').value; const keyword=document.getElementById('testKw').value; const r=await fetch('/api/test-search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sourceId,keyword})}); document.getElementById('testResult').textContent=JSON.stringify(await r.json(),null,2); }
+    async function setPassword() { const password=document.getElementById('pwd').value; await fetch('/api/settings/password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password})}); load(); }
+    async function doBackup() { const r=await fetch('/api/backup'); const blob=await r.blob(); const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='xiaoqibox-backup.json'; a.click(); }
+    async function doRestore() { const file=document.getElementById('restoreFile').files[0]; if(!file) return alert('请选择备份文件'); const data=JSON.parse(await file.text()); await fetch('/api/restore',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}); alert('恢复完成'); load(); }
+    load();
+  </script>
+</body>
+</html>

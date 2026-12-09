@@ -18,7 +18,7 @@
     .welcome { text-align: center; padding: 60px 20px; }
     .welcome h2 { font-size: 2.5rem; color: #1a73e8; margin-bottom: 15px; }
     input, textarea, select { width: 100%; padding: 10px; margin: 8px 0; background: #2d2d2d; border: 1px solid #444; color: white; border-radius: 6px; }
-    button.primary { background: #1a73e8; color: white; border: none; padding: 10px 20px; border-radius: 6px; cursor: pointer; }
+    button.primary { background: #1a73e8; color: white; border: none; padding: 10px 20px; border-radius: 6px; cursor: pointer; margin-right: 8px; }
     .list-item { background: #2d2d2d; padding: 12px; margin: 8px 0; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; }
     .sub-link { color: #4fc3f7; word-break: break-all; }
   </style>
@@ -33,6 +33,7 @@
     <button onclick="showTab('sources')">源管理</button>
     <button onclick="showTab('netdisk')">网盘管理</button>
     <button onclick="showTab('sub')">订阅管理</button>
+    <button onclick="showTab('settings')">设置</button>
   </nav>
   <main>
     <div id="welcome" class="card welcome">
@@ -40,6 +41,7 @@
       <p style="font-size:1.2rem; margin:15px 0;">全局依赖已预装，开箱即用，无需自己安装。</p>
       <p>网盘仅供自己使用。生成订阅时可选：让别人用你的网盘配置，或使用他们本地配置。</p>
       <p style="margin-top:20px; font-size:1.1rem;">专为影视聚合与 <strong>OK影视 / TVBox</strong> 接口生成优化。默认端口 7812。</p>
+      <p style="margin-top:10px; opacity:0.8;">已支持：密码保护 · GitHub一键导入源 · 爬虫执行</p>
     </div>
 
     <div id="sources" class="card" style="display:none;">
@@ -47,6 +49,11 @@
       <input id="srcName" placeholder="源名称">
       <textarea id="srcCode" placeholder="JS 爬虫代码（兼容 OmniBox）" rows="6"></textarea>
       <button class="primary" onclick="addSource()">添加源</button>
+      <hr style="margin:15px 0; border-color:#444;">
+      <h4>GitHub 一键导入</h4>
+      <input id="ghUrl" placeholder="raw 链接 或 GitHub 仓库地址">
+      <input id="ghName" placeholder="源名称（可选）">
+      <button class="primary" onclick="importGithub()">导入</button>
       <div id="srcList"></div>
     </div>
 
@@ -58,6 +65,7 @@
         <option value="quark">夸克网盘</option>
         <option value="baidu">百度网盘</option>
         <option value="uc">UC网盘</option>
+        <option value="115">115网盘</option>
       </select>
       <textarea id="ndConfig" placeholder="配置（token等，安全存储）" rows="4"></textarea>
       <button class="primary" onclick="addNetdisk()">添加网盘</button>
@@ -76,14 +84,30 @@
       <button class="primary" onclick="addSub()">创建订阅并生成接口</button>
       <div id="subList"></div>
     </div>
+
+    <div id="settings" class="card" style="display:none;">
+      <h3>设置</h3>
+      <p>面板密码保护（可选，留空则关闭）</p>
+      <input id="pwd" type="password" placeholder="设置密码">
+      <button class="primary" onclick="setPassword()">保存密码</button>
+      <p id="pwdStatus" style="margin-top:10px; opacity:0.8;"></p>
+    </div>
   </main>
 
   <script>
-    let data = { sources: [], netdisks: [], subscriptions: [] };
+    let data = { sources: [], netdisks: [], subscriptions: [], settings: {} };
 
     async function load() {
       const r = await fetch('/api/data');
-      data = await r.json();
+      if (r.status === 401) {
+        const pwd = prompt('请输入面板密码');
+        if (pwd) {
+          const r2 = await fetch('/api/data?password=' + encodeURIComponent(pwd));
+          data = await r2.json();
+        }
+      } else {
+        data = await r.json();
+      }
       render();
     }
 
@@ -96,8 +120,8 @@
 
     function render() {
       document.getElementById('srcList').innerHTML = data.sources.map(s => 
-        `<div class="list-item">${s.name} <button onclick="delSource('${s.id}')">删除</button></div>`
-      ).join('') || '<p>暂无源，请添加或从 OmniBox-Spider 导入</p>';
+        `<div class="list-item">${s.name} ${s.from === 'github' ? '(GitHub)' : ''} <button onclick="delSource('${s.id}')">删除</button></div>`
+      ).join('') || '<p>暂无源</p>';
 
       document.getElementById('ndList').innerHTML = data.netdisks.map(n => 
         `<div class="list-item">${n.name} (${n.type})</div>`
@@ -118,6 +142,8 @@
       document.getElementById('srcCheck').innerHTML = data.sources.map(s => 
         `<label><input type="checkbox" value="${s.id}"> ${s.name}</label><br>`
       ).join('') || '<p>请先添加源</p>';
+
+      document.getElementById('pwdStatus').textContent = data.settings?.password ? '已启用密码保护' : '未设置密码';
     }
 
     async function addSource() {
@@ -127,6 +153,18 @@
       await fetch('/api/sources', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({name, code}) });
       document.getElementById('srcName').value = '';
       document.getElementById('srcCode').value = '';
+      load();
+    }
+
+    async function importGithub() {
+      const url = document.getElementById('ghUrl').value;
+      const name = document.getElementById('ghName').value;
+      if (!url) return alert('请填写链接');
+      const r = await fetch('/api/sources/import-github', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({url, name}) });
+      const j = await r.json();
+      if (j.error) return alert(j.error);
+      document.getElementById('ghUrl').value = '';
+      document.getElementById('ghName').value = '';
       load();
     }
 
@@ -158,6 +196,13 @@
 
     async function delSub(id) {
       await fetch(`/api/subscriptions/${id}`, { method: 'DELETE' });
+      load();
+    }
+
+    async function setPassword() {
+      const password = document.getElementById('pwd').value;
+      await fetch('/api/settings/password', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({password}) });
+      document.getElementById('pwd').value = '';
       load();
     }
 

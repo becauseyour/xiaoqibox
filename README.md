@@ -2,27 +2,22 @@
 
 欢迎使用 XiaoQiBox！
 
-一站式影视聚合面板，参考 OmniBox 设计，专为影视源管理、网盘个人使用与 OK影视 / TVBox 订阅接口生成优化。
+一站式影视聚合面板，专为影视源管理、网盘个人使用与 OK影视 / TVBox 订阅接口生成优化。
 
-## 特点
+## 完整功能列表
 
-- **开箱即用**：Docker 镜像预装全局依赖（Node、Python、Chromium、常用库等），无需自己安装。
-- **欢迎界面**：打开面板即显示「欢迎使用xiaoqibox」。
-- **管理面板**：源管理、爬虫脚本导入、网盘配置、订阅生成。
-- **网盘功能**：网盘仅供自己使用。生成订阅链接时可选择：
-  - **共享我的网盘配置**：订阅者使用你配置的网盘（通过面板代理，安全不泄露token）。
-  - **使用本地配置**：订阅者使用自己客户端本地配置的网盘。
-- **接口生成**：完美支持 TVBox、OK影视、猫影视等订阅接口，一键生成配置链接。
-- **兼容 OmniBox 爬虫**：可直接导入 [OmniBox-Spider](https://github.com/Silent1566/OmniBox-Spider) 或你的 [OmniBox-becauseyou](https://github.com/becauseyour/OmniBox-becauseyou) 源。
+- 开箱即用（预装依赖）+ 欢迎界面
+- 源管理 + **GitHub 批量导入**（支持 OmniBox-Spider 仓库）
+- **解析规则（parses）** 与 **直播源（lives）** 管理，自动写入订阅
+- 网盘仅个人使用 + 订阅可选共享/本地
+- **面板内搜索测试**
+- **配置一键备份/恢复**
+- **更安全的爬虫沙箱执行**
+- 密码保护（可选）
+- 完美生成 OK影视 / TVBox 兼容订阅接口
+- GitHub Actions 自动构建 Docker 镜像到 GHCR
 
-## 新功能
-
-- **密码保护**：在「设置」页可设置面板密码（可选）。
-- **GitHub 一键导入源**：在源管理页粘贴 raw 链接或仓库地址即可导入爬虫。
-- **更真实的爬虫执行**：尝试执行存储的 JS 爬虫代码（简单脚本支持）。
-- **更完善的网盘代理结构**：共享模式下走代理，不泄露 token。
-
-默认端口仍为 **7812**。
+默认端口 **7812**。
 
 ## 快速部署
 
@@ -32,22 +27,31 @@ cd xiaoqibox
 docker compose up -d --build
 ```
 
+或直接拉取镜像（Actions 构建成功后）：
+
+```bash
+docker run -d \
+  --name xiaoqibox \
+  --restart unless-stopped \
+  -p 7812:7812 \
+  -v $(pwd)/data:/app/data \
+  -e TZ=Asia/Shanghai \
+  ghcr.io/becauseyour/xiaoqibox:latest
+```
+
 访问：`http://你的IP:7812`
 
 ## 使用说明
 
-1. 打开面板，看到欢迎页。
-2. 进入「源管理」添加/导入爬虫脚本（支持 GitHub 一键导入）。
-3. 进入「网盘管理」配置你的个人网盘。
-4. 进入「订阅管理」新建订阅，选择网盘模式，生成链接复制到 OK影视 / TVBox。
-5. 可选在「设置」页设置面板密码。
+1. 欢迎页
+2. 源管理（手动添加或 GitHub 批量导入）
+3. 解析规则与直播源
+4. 网盘管理
+5. 订阅管理生成接口（自动包含解析与直播）
+6. 搜索测试调试爬虫
+7. 设置页：密码 + 备份/恢复
 
-### 订阅链接示例
-
-- 共享网盘：`http://ip:7812/sub/xxx?netdisk=share`
-- 本地网盘：`http://ip:7812/sub/xxx?netdisk=local`
-
-生成的配置兼容标准 TVBox / OK影视 接口格式。
+生成的链接可直接用于 OK影视 / TVBox。
 
 ## 免责声明
 

@@ -1,62 +1,84 @@
-# XiaoqiBox (小七盒)
+# XiaoQiBox
 
-欢迎使用 XiaoqiBox！基于 OmniBox 概念的影视聚合面板，适合小七电视（Xiaoqi TV）生态。
+欢迎使用 XiaoQiBox！
+
+一站式影视聚合面板，参考 OmniBox 设计，专为影视源管理、网盘个人使用与订阅接口生成优化。
 
 ## 特点
 
-- 打开即显示「欢迎使用xiaoqibox」
-- 全局依赖预装（Node.js, Python, Playwright, FFmpeg 等），无需手动安装
-- Docker 一键部署
-- 网盘功能保留，但仅个人使用
-- 订阅链接支持选择：使用你配置的网盘（共享）或使用订阅者本地配置
-- 参考 OmniBox 接口与社区实践完善
+- **开箱即用**：Docker 镜像预装全局依赖（Node、Python、Chromium、常用库等），无需自己安装。
+- **欢迎界面**：打开面板即显示「欢迎使用xiaoqibox」。
+- **管理面板**：源管理、爬虫脚本导入、网盘配置、订阅生成。
+- **网盘功能**：网盘仅供自己使用。生成订阅链接时可选择：
+  - **共享我的网盘配置**：订阅者使用你配置的网盘（通过面板代理，安全不泄露token）。
+  - **使用本地配置**：订阅者使用自己客户端本地配置的网盘。
+- **接口生成**：完美支持 TVBox、OK影视、猫影视等订阅接口，一键生成配置链接。
+- **兼容 OmniBox 爬虫**：可直接导入 [OmniBox-Spider](https://github.com/Silent1566/OmniBox-Spider) 或你的 [OmniBox-becauseyou](https://github.com/becauseyour/OmniBox-becauseyou) 源。
 
-## Docker 部署
+## 快速部署
 
 ```bash
+# 克隆后进入目录
+cd xiaoqibox
+
+# 构建并启动
+docker compose up -d --build
+
+# 或使用预构建镜像（自行push后）
 docker run -d \
   --name xiaoqibox \
   --restart unless-stopped \
   -p 7811:7811 \
-  -v /data:/app/data \
+  -v $(pwd)/data:/app/data \
   -e TZ=Asia/Shanghai \
-  becauseyour/xiaoqibox:latest
+  xiaoqibox:latest
 ```
 
-或使用 docker-compose.yml：
+访问：`http://你的IP:7811`
 
-```yaml
-version: '3.8'
-services:
-  xiaoqibox:
-    image: becauseyour/xiaoqibox:latest
-    container_name: xiaoqibox
-    restart: unless-stopped
-    ports:
-      - "7811:7811"
-    volumes:
-      - /data:/app/data
-    environment:
-      - TZ=Asia/Shanghai
+默认无需密码（可在面板设置）。
+
+## 使用说明
+
+1. 打开面板，看到欢迎页。
+2. 进入「源管理」添加/导入爬虫脚本（JS）。
+3. 进入「网盘管理」配置你的个人网盘（阿里、夸克、百度等），仅自己使用。
+4. 进入「订阅管理」新建订阅：
+   - 选择源
+   - 选择网盘模式：共享我的 / 本地
+   - 生成链接，复制到 OK影视 / TVBox。
+
+### 订阅链接示例
+
+- 共享网盘：`http://ip:7811/sub/xxx?netdisk=share`
+- 本地网盘：`http://ip:7811/sub/xxx?netdisk=local`
+
+生成的配置兼容标准 TVBox / OK影视 接口格式。
+
+## 项目结构
+
 ```
-
-访问 `http://你的IP:7811` 即可看到欢迎页面。
-
-## 网盘与订阅功能
-
-- 网盘配置仅限所有者（你自己）使用。
-- 生成订阅链接时，可选：
-  - **共享网盘**：订阅者使用你已授权的网盘（无需自己配置）
-  - **本地配置**：订阅者使用自己的网盘授权
-- 接口参考了 OmniBox / MorphoTV 等项目的订阅与网盘处理方式。
-- 示例 API：`/api/subscriptions` 返回带有 `netdiskMode` 的示例数据。
-
-## 开发
-
-本仓库包含基础 Dockerfile 与简单面板启动脚本。完整功能可基于此扩展，或集成你的爬虫源（参考 [OmniBox-becauseyou](https://github.com/becauseyour/OmniBox-becauseyou) 仓库）。
-
-欢迎提交 PR 完善功能。
+xiaoqibox/
+├── Dockerfile
+├── docker-compose.yml
+├── package.json
+├── src/
+│   ├── index.js          # 主服务
+│   ├── db.js             # 数据存储
+│   └── subscription.js   # 订阅接口生成
+├── public/               # 面板前端
+│   └── index.html
+└── data/                 # 持久化数据（挂载）
+```
 
 ## 免责声明
 
-本项目仅供学习交流使用，请遵守当地法律法规。
+本项目仅供学习、研究与个人娱乐使用。所有源来自公开信息，请遵守当地法律法规。不提供任何商业服务，版权归原权利人所有。使用者自行承担风险。
+
+## 参考
+
+- OmniBox (lampon/omnibox)
+- OmniBox-Spider
+- 你的 OmniBox-becauseyou 源仓库
+
+欢迎贡献！

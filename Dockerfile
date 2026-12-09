@@ -1,34 +1,39 @@
-FROM node:20-bookworm-slim
+FROM node:20-alpine AS base
 
-# 安装系统依赖
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates \
-    tzdata \
+# 预安装全局依赖，无需用户自己安装
+RUN apk add --no-cache \
+    python3 \
+    py3-pip \
+    git \
     curl \
     wget \
-    gnupg \
-    ffmpeg \
-    python3 \
-    python3-pip \
-    python3-venv \
-    && ln -sf /usr/bin/python3 /usr/bin/python \
-    && ln -sf /usr/bin/pip3 /usr/bin/pip \
-    && rm -rf /var/lib/apt/lists/*
+    bash \
+    chromium \
+    nss \
+    freetype \
+    harfbuzz \
+    ca-certificates \
+    ttf-freefont
 
-# 安装 Playwright 及浏览器
-RUN pip3 install --break-system-packages "playwright>=1.40.0" \
-    && python3 -m playwright install chromium --with-deps --only-shell
+# 设置环境变量供puppeteer/playwright使用（如需视频嗅探）
+ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true \
+    PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium-browser \
+    PYTHONUNBUFFERED=1
 
 WORKDIR /app
 
-# 复制应用文件
+# 复制依赖文件并安装
 COPY package*.json ./
-RUN npm install --production
+RUN npm ci --only=production && npm cache clean --force
 
+# 复制源码
 COPY . .
 
-# 预安装全局依赖完成
-ENV TZ=Asia/Shanghai
+# 数据目录
+VOLUME /app/data
+
+# 暴露端口（默认7811，与用户示例一致）
 EXPOSE 7811
 
-CMD ["node", "server.js"]
+# 启动时输出欢迎信息
+CMD ["sh", "-c", "echo '欢迎使用xiaoqibox' && node src/index.js"]

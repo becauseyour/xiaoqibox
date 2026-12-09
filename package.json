@@ -1,12 +1,21 @@
 {
   "name": "xiaoqibox",
   "version": "1.0.0",
-  "description": "XiaoqiBox - 欢迎使用小七电视面板",
-  "main": "server.js",
+  "description": "XiaoQiBox - 欢迎使用的一站式影视聚合面板，支持网盘选择与OK影视/TVBox订阅接口生成",
+  "main": "src/index.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js"
   },
   "dependencies": {
-    "express": "^4.21.0"
+    "express": "^4.21.0",
+    "cors": "^2.8.5",
+    "axios": "^1.7.0",
+    "cheerio": "^1.0.0",
+    "lowdb": "^7.0.1",
+    "uuid": "^10.0.0"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }

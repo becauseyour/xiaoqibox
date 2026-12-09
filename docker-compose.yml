@@ -1,8 +1,9 @@
 version: '3.8'
+
 services:
   xiaoqibox:
     build: .
-    # image: becauseyour/xiaoqibox:latest
+    image: xiaoqibox:latest
     container_name: xiaoqibox
     restart: unless-stopped
     ports:
@@ -11,3 +12,6 @@ services:
       - ./data:/app/data
     environment:
       - TZ=Asia/Shanghai
+      - PORT=7811
+      - NODE_ENV=production
+    # 全局依赖已在镜像中预装，无需额外安装

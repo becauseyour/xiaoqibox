@@ -24,7 +24,7 @@ WORKDIR /app
 
 # 复制依赖文件并安装
 COPY package*.json ./
-RUN npm ci --only=production && npm cache clean --force
+RUN npm ci --omit=dev && npm cache clean --force
 
 # 复制源码
 COPY . .
@@ -32,7 +32,7 @@ COPY . .
 # 数据目录
 VOLUME /app/data
 
-# 暴露端口（默认7812，避免与OmniBox 7023/7811 冲突）
+# 暴露端口（默认7812，避免与OmniBox冲突）
 EXPOSE 7812
 
 # 启动时输出欢迎信息

@@ -52,8 +52,7 @@
       <h2>欢迎使用xiaoqibox</h2>
       <p>一站式影视聚合面板 · 专为 OK影视 / TVBox 接口生成优化</p>
       <p style="margin-top:12px;">全局依赖已预装 · 内置小七直播源（每天18:00自动更新）</p>
-      <p style="margin-top:8px; opacity:0.8;">支持爬虫源可用性检测 · JS / Python 直接使用</p>
-      <p style="margin-top:6px; opacity:0.8;">订阅可选择爬虫与直播源 · 用户管理</p>
+      <p style="margin-top:8px; opacity:0.8;">支持爬虫源可用性检测 · 订阅 Token 访问控制</p>
     </div>
 
     <div id="sources" class="card" style="display:none;">
@@ -72,6 +71,7 @@
       <h4>GitHub 导入（支持选择文件夹）</h4>
       <input id="ghUrl" placeholder="https://github.com/Silent1566/OmniBox-Spider">
       <button class="primary" onclick="listGithub()">列出仓库</button>
+      <div id="folderNav" style="margin:8px 0;"></div>
       <div id="folderList" class="folder-list" style="display:none;"></div>
       <button class="primary" id="importBtn" style="display:none;" onclick="importSelected()">导入选中</button>
       <div id="srcList"></div>
@@ -134,6 +134,7 @@
           <option value="cat">猫源</option>
         </select>
       </div>
+      <input id="subToken" placeholder="访问 Token（留空则自动生成随机 Token）">
       <div class="check-group">
         <strong>选择爬虫源</strong>
         <div id="srcCheck"></div>
@@ -151,7 +152,7 @@
       <p>为订阅添加访问密钥或用户名，方便管理不同用户。</p>
       <div class="row">
         <input id="userName" placeholder="用户名 / 备注">
-        <input id="userKey" placeholder="访问密钥（可选）">
+        <input id="userKey" placeholder="访问密钥（可选，留空自动生成）">
       </div>
       <button class="primary" onclick="addUser()">添加用户</button>
       <div id="userList"></div>
@@ -201,6 +202,7 @@
     let githubItems = [];
     let selectedPaths = new Set();
     let currentOwner = '', currentRepo = '';
+    let currentPath = '';
 
     async function load() {
       const r = await fetch('/api/data');
@@ -247,9 +249,10 @@
 
       document.getElementById('subList').innerHTML = (data.subscriptions||[]).map(s => {
         const fmt = s.format || 'tvbox';
-        const link = `${location.origin}/sub/${s.id}?netdisk=${s.netdiskMode}&format=${fmt}`;
+        const token = s.token || '';
+        const link = `${location.origin}/sub/${s.id}?token=${encodeURIComponent(token)}&netdisk=${s.netdiskMode}&format=${fmt}`;
         const fmtName = {tvbox:'TVBox', ok:'OK影视', yingshi:'影视仓', cat:'猫源'}[fmt] || fmt;
-        return `<div class="list-item"><div><strong>${s.name}</strong> [${fmtName}] (${s.netdiskMode})<br><a class="sub-link" href="${link}" target="_blank">${link}</a></div><button class="primary small" onclick="delSub('${s.id}')">删除</button></div>`;
+        return `<div class="list-item"><div><strong>${s.name}</strong> [${fmtName}] Token: <span class="tag">${token}</span><br><a class="sub-link" href="${link}" target="_blank">${link}</a></div><button class="primary small" onclick="delSub('${s.id}')">删除</button></div>`;
       }).join('') || '<p>暂无订阅</p>';
 
       document.getElementById('srcCheck').innerHTML = (data.sources||[]).map(s =>
@@ -294,10 +297,8 @@
     async function testSource(id) {
       const r = await fetch('/api/sources/test', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id})});
       const j = await r.json();
-      const s = data.sources.find(x => x.id === id);
-      if (s) s.available = j.ok;
       alert(j.ok ? '可用' : ('不可用: ' + (j.error||'')));
-      render();
+      load();
     }
 
     async function loadDeps() {
@@ -371,31 +372,53 @@
       if (j.error) return alert(j.error);
       currentOwner = j.owner;
       currentRepo = j.repo;
+      currentPath = '';
       githubItems = j.items || [];
       selectedPaths.clear();
-      renderFolderList(githubItems, '');
+      renderFolderList(githubItems);
       document.getElementById('folderList').style.display = 'block';
       document.getElementById('importBtn').style.display = 'inline-block';
+      updateNav();
     }
 
-    function renderFolderList(items, prefix) {
+    function updateNav() {
+      document.getElementById('folderNav').innerHTML = currentPath
+        ? `<button class="primary small" onclick="goUp()">← 返回上一级</button> <span style="opacity:0.7">${currentPath}</span>`
+        : '';
+    }
+
+    async function goUp() {
+      const parent = currentPath.split('/').slice(0, -1).join('/');
+      currentPath = parent;
+      const r = await fetch('/api/github/list-folder', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({owner:currentOwner, repo:currentRepo, path:parent})});
+      const j = await r.json();
+      if (j.items) {
+        githubItems = j.items;
+        renderFolderList(j.items);
+        updateNav();
+      }
+    }
+
+    function renderFolderList(items) {
       const el = document.getElementById('folderList');
       el.innerHTML = items.map(it => {
         const isDir = it.type === 'dir';
         const checked = selectedPaths.has(it.path) ? 'selected' : '';
         return `<div class="folder-item ${checked}" onclick="toggleSelect('${it.path}', ${isDir}, this)">
-          ${isDir ? '📁' : (it.name.endsWith('.py')?'🐍':'📄')} ${prefix}${it.name}
+          ${isDir ? '📁' : (it.name.endsWith('.py')?'🐍':'📄')} ${it.name}
         </div>`;
       }).join('') || '<p>空</p>';
     }
 
     async function toggleSelect(path, isDir, el) {
       if (isDir) {
+        currentPath = path;
         const r = await fetch('/api/github/list-folder', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({owner:currentOwner, repo:currentRepo, path})});
         const j = await r.json();
         if (j.items) {
           githubItems = j.items;
-          renderFolderList(j.items, path + '/');
+          renderFolderList(j.items);
+          updateNav();
         }
       } else {
         if (selectedPaths.has(path)) selectedPaths.delete(path);
@@ -412,6 +435,7 @@
       alert(j.error || `成功导入 ${j.count||0} 个爬虫`);
       document.getElementById('folderList').style.display = 'none';
       document.getElementById('importBtn').style.display = 'none';
+      document.getElementById('folderNav').innerHTML = '';
       load();
     }
 
@@ -448,10 +472,12 @@
       const name = document.getElementById('subName').value;
       const netdiskMode = document.getElementById('netdiskMode').value;
       const format = document.getElementById('subFormat').value;
+      const token = document.getElementById('subToken').value.trim();
       const sources = Array.from(document.querySelectorAll('#srcCheck input:checked')).map(i=>i.value);
       const lives = Array.from(document.querySelectorAll('#liveCheck input:checked')).map(i=>i.value);
       if (!name || !sources.length) return alert('请填写名称并选择至少一个爬虫');
-      await fetch('/api/subscriptions', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name, sources, lives, netdiskMode, format})});
+      await fetch('/api/subscriptions', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name, sources, lives, netdiskMode, format, token})});
+      document.getElementById('subToken').value = '';
       load();
     }
     async function delSub(id) { await fetch('/api/subscriptions/'+id,{method:'DELETE'}); load(); }

@@ -29,8 +29,8 @@ const BUILTIN_PARSES = [
   { name: '超级解析', type: 1, url: 'http://www.playm3u8.cn/jiexi.php?url=' }
 ];
 
-const BUILTIN_PIP = ['requests','beautifulsoup4','lxml','aiohttp','httpx','pycryptodome','m3u8','urllib3','chardet','fake-useragent','PyExecJS'];
-const BUILTIN_NPM = ['axios','cheerio','crypto-js','moment','qs'];
+const BUILTIN_PIP = ['requests','beautifulsoup4','lxml','aiohttp','httpx','pycryptodome','m3u8','urllib3','chardet','fake-useragent','PyExecJS','cloudscraper','pyquery','parsel','tqdm','js2py','orjson'];
+const BUILTIN_NPM = ['axios','cheerio','crypto-js','moment','qs','node-fetch','tough-cookie','iconv-lite','media-typer','cryptography','requests','list'];
 
 async function initDB() { await db.read(); await db.write(); }
 
@@ -93,7 +93,6 @@ app.post('/api/deps/add', async (req, res) => {
 });
 
 app.post('/api/deps/import-requirements', async (req, res) => {
-  // 从仓库的 requirements.txt 导入（或传入文本）
   const { text } = req.body;
   let lines = [];
   if (text) {

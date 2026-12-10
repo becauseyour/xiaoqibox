@@ -188,8 +188,28 @@
       <h3>设置</h3>
       <p>面板密码（可选）</p>
       <input id="pwd" type="password" placeholder="设置密码">
-      <button class="primary" onclick="setPassword()">保存</button>
+      <button class="primary" onclick="setPassword()">保存密码</button>
       <p id="pwdStatus"></p>
+
+      <hr style="margin:16px 0; border-color:#444;">
+      <h4>管理端访问后缀</h4>
+      <p style="opacity:0.8; font-size:0.9rem;">设置后，面板只能通过 / 后缀 访问（例如 admin → /admin）。留空则根路径也可访问。</p>
+      <input id="adminSuffix" placeholder="例如 admin 或 panel">
+      <button class="primary" onclick="setAdminSuffix()">保存后缀</button>
+      <p id="suffixStatus"></p>
+
+      <hr style="margin:16px 0; border-color:#444;">
+      <h4>反代设置</h4>
+      <p style="opacity:0.8; font-size:0.9rem;">设置反代前缀（例如 https://proxy.example.com），之后可通过 /rproxy/ 转发请求。</p>
+      <input id="reverseProxy" placeholder="例如 https://your-proxy.com">
+      <button class="primary" onclick="setReverseProxy()">保存反代</button>
+      <p id="proxyStatus"></p>
+
+      <hr style="margin:16px 0; border-color:#444;">
+      <h4>容器日志清理</h4>
+      <button class="primary" onclick="clearLogs()">清理日志</button>
+      <p id="logStatus" style="margin-top:8px;"></p>
+
       <hr style="margin:16px 0; border-color:#444;">
       <button class="primary" onclick="doBackup()">导出备份</button>
       <input type="file" id="restoreFile" accept=".json">
@@ -270,6 +290,8 @@
 
       document.getElementById('testSrc').innerHTML = (data.sources||[]).map(s => `<option value="${s.id}">${s.name} (${s.type||'js'})</option>`).join('');
       document.getElementById('pwdStatus').textContent = data.settings?.password ? '已启用密码' : '未设置密码';
+      document.getElementById('suffixStatus').textContent = data.settings?.adminSuffix ? `当前后缀: /${data.settings.adminSuffix}` : '未设置后缀';
+      document.getElementById('proxyStatus').textContent = data.settings?.reverseProxy ? `当前反代: ${data.settings.reverseProxy}` : '未设置反代';
     }
 
     async function loadXiaoqi() {
@@ -504,6 +526,30 @@
       const password = document.getElementById('pwd').value;
       await fetch('/api/settings/password', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({password})});
       load();
+    }
+
+    async function setAdminSuffix() {
+      const suffix = document.getElementById('adminSuffix').value.trim();
+      const r = await fetch('/api/settings/admin-suffix', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({suffix})});
+      const j = await r.json();
+      alert(j.ok ? `后缀已设置: /${j.suffix||'无'}` : '设置失败');
+      load();
+    }
+
+    async function setReverseProxy() {
+      const prefix = document.getElementById('reverseProxy').value.trim();
+      const r = await fetch('/api/settings/reverse-proxy', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({prefix})});
+      const j = await r.json();
+      alert(j.ok ? `反代已设置: ${j.prefix||'无'}` : '设置失败');
+      load();
+    }
+
+    async function clearLogs() {
+      if (!confirm('确定清理所有日志？')) return;
+      const r = await fetch('/api/settings/clear-logs', {method:'POST'});
+      const j = await r.json();
+      document.getElementById('logStatus').textContent = j.ok ? '日志已清理' : '清理失败';
+      alert(j.ok ? '日志已清理' : '清理失败');
     }
 
     async function doBackup() {

@@ -27,6 +27,7 @@
     .folder-item:hover { background: #333; }
     .folder-item.selected { background: #1a73e8; }
     pre { background: #111; padding: 12px; border-radius: 6px; overflow: auto; max-height: 300px; font-size: 0.85rem; }
+    .tag { display: inline-block; background: #333; padding: 2px 8px; border-radius: 4px; margin: 2px; font-size: 0.85rem; }
   </style>
 </head>
 <body>
@@ -38,6 +39,7 @@
     <button onclick="showTab('lives')">直播源</button>
     <button onclick="showTab('netdisk')">网盘管理</button>
     <button onclick="showTab('sub')">订阅管理</button>
+    <button onclick="showTab('deps')">依赖管理</button>
     <button onclick="showTab('test')">搜索测试</button>
     <button onclick="showTab('settings')">设置</button>
   </div>
@@ -45,8 +47,8 @@
     <div id="welcome" class="card welcome">
       <h2>欢迎使用xiaoqibox</h2>
       <p>一站式影视聚合面板 · 专为 OK影视 / TVBox 接口生成优化</p>
-      <p style="margin-top:12px;">全局依赖已预装 · 网盘仅个人使用 · 订阅可选共享或本地</p>
-      <p style="margin-top:8px; opacity:0.8;">支持 JS / Python 爬虫 · GitHub 文件夹选择导入 · 本地文件导入</p>
+      <p style="margin-top:12px;">全局依赖已预装（影视 Python/JS 常用包） · 网盘仅个人使用</p>
+      <p style="margin-top:8px; opacity:0.8;">支持 JS / Python 爬虫直接使用 · 可自行添加依赖</p>
       <p style="margin-top:6px; opacity:0.8;">订阅格式：TVBox / OK影视 / 影视仓 / 猫源</p>
     </div>
 
@@ -128,6 +130,24 @@
       <div id="subList"></div>
     </div>
 
+    <div id="deps" class="card" style="display:none;">
+      <h3>依赖管理</h3>
+      <p>内置影视常用依赖已预装，可直接使用。</p>
+      <h4 style="margin-top:12px;">内置 Python</h4>
+      <div id="builtinPip"></div>
+      <h4 style="margin-top:12px;">内置 Node</h4>
+      <div id="builtinNpm"></div>
+      <hr style="margin:16px 0; border-color:#444;">
+      <h4>自行添加</h4>
+      <div class="row">
+        <select id="depType"><option value="pip">Python (pip)</option><option value="npm">Node (npm)</option></select>
+        <input id="depName" placeholder="包名，例如 requests 或 crypto-js">
+      </div>
+      <button class="primary" onclick="addDep()">添加并安装</button>
+      <button class="primary" onclick="importRequirements()">从仓库 requirements.txt 导入</button>
+      <div id="customDeps" style="margin-top:12px;"></div>
+    </div>
+
     <div id="test" class="card" style="display:none;">
       <h3>搜索测试</h3>
       <select id="testSrc"></select>
@@ -162,6 +182,7 @@
         if (pwd) data = await (await fetch('/api/data?password=' + encodeURIComponent(pwd))).json();
       } else data = await r.json();
       render();
+      loadDeps();
     }
 
     function showTab(id) {
@@ -207,6 +228,35 @@
 
       document.getElementById('testSrc').innerHTML = (data.sources||[]).map(s => `<option value="${s.id}">${s.name} (${s.type||'js'})</option>`).join('');
       document.getElementById('pwdStatus').textContent = data.settings?.password ? '已启用密码' : '未设置密码';
+    }
+
+    async function loadDeps() {
+      try {
+        const r = await fetch('/api/deps');
+        const j = await r.json();
+        document.getElementById('builtinPip').innerHTML = (j.builtin.pip||[]).map(p => `<span class="tag">${p}</span>`).join('') || '无';
+        document.getElementById('builtinNpm').innerHTML = (j.builtin.npm||[]).map(p => `<span class="tag">${p}</span>`).join('') || '无';
+        const custom = j.custom || {pip:[], npm:[]};
+        document.getElementById('customDeps').innerHTML =
+          `<p>Python: ${(custom.pip||[]).map(p=>`<span class="tag">${p}</span>`).join('') || '无'}</p>` +
+          `<p>Node: ${(custom.npm||[]).map(p=>`<span class="tag">${p}</span>`).join('') || '无'}</p>`;
+      } catch(e) {}
+    }
+
+    async function addDep() {
+      const type = document.getElementById('depType').value;
+      const name = document.getElementById('depName').value.trim();
+      if (!name) return alert('请填写包名');
+      await fetch('/api/deps/add', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({type, name})});
+      document.getElementById('depName').value = '';
+      loadDeps();
+      alert('已添加（容器内会尝试安装）');
+    }
+
+    async function importRequirements() {
+      await fetch('/api/deps/import-requirements', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({})});
+      loadDeps();
+      alert('已从 requirements.txt 导入');
     }
 
     async function addSource() {

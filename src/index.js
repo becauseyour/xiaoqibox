@@ -37,16 +37,26 @@ function genToken() {
   return crypto.randomBytes(8).toString('hex');
 }
 
-// 简单可用性探测（短超时检测是否能拿到响应）
+// 内置抓取源（多公开 M3U，启动后自动聚合）
+const BUILTIN_SCRAPE_SOURCES = [
+  { name: 'akiralereal-精选', url: 'https://raw.githubusercontent.com/akiralereal/iptv/main/IPTV.m3u' },
+  { name: 'akiralereal-海外', url: 'https://raw.githubusercontent.com/akiralereal/iptv/main/IPTV-overseas.m3u' },
+  { name: 'iptv-org-cctv', url: 'https://raw.githubusercontent.com/iptv-org/iptv/master/streams/cn_cctv.m3u' },
+  { name: 'iptv-org-cn', url: 'https://raw.githubusercontent.com/iptv-org/iptv/master/streams/cn.m3u' },
+  { name: 'best-fan-cctv', url: 'https://raw.githubusercontent.com/best-fan/iptv-sources/main/cn_cctv.m3u8' },
+  { name: 'best-fan-卫视', url: 'https://raw.githubusercontent.com/best-fan/iptv-sources/main/cn_province.m3u8' }
+];
+
+// 可用性探测（先 HEAD，失败再试短 GET）
 async function probeUrl(url) {
+  const headers = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' };
   try {
     const start = Date.now();
-    const r = await axios.head(url, {
-      timeout: 5000,
-      maxRedirects: 3,
-      headers: { 'User-Agent': 'Mozilla/5.0' },
-      validateStatus: () => true
-    });
+    let r = await axios.head(url, { timeout: 4500, maxRedirects: 2, headers, validateStatus: () => true });
+    if (r.status >= 400 || r.status === 0) {
+      r = await axios.get(url, { timeout: 4500, maxRedirects: 2, headers, responseType: 'stream', validateStatus: () => true });
+      if (r.data && r.data.destroy) r.data.destroy();
+    }
     const ms = Date.now() - start;
     const ok = r.status >= 200 && r.status < 400;
     return { ok, ms, status: r.status };
@@ -55,53 +65,45 @@ async function probeUrl(url) {
   }
 }
 
-// 多源聚合 + 可用性检测，每个频道名保留最优两条线路
+// 多源聚合 + 可用性检测，每个频道名称保留最优两条线路
 async function crawlXiaoqiLives() {
   try {
-    console.log('[XiaoQi Live] 开始多源聚合 + 可用性检测...');
-    const sources = [
-      'https://raw.githubusercontent.com/akiralereal/iptv/main/IPTV.m3u',
-      'https://raw.githubusercontent.com/akiralereal/iptv/main/IPTV-overseas.m3u',
-      'https://raw.githubusercontent.com/iptv-org/iptv/master/streams/cn_cctv.m3u',
-      'https://raw.githubusercontent.com/iptv-org/iptv/master/streams/cn.m3u',
-      'https://raw.githubusercontent.com/best-fan/iptv-sources/main/cn_cctv.m3u8',
-      'https://raw.githubusercontent.com/best-fan/iptv-sources/main/cn_province.m3u8'
-    ];
-
+    console.log('[XiaoQi Live] 内置抓取模块启动，开始多源聚合...');
     let allChannels = [];
     const seen = new Set();
 
-    for (const url of sources) {
+    for (const src of BUILTIN_SCRAPE_SOURCES) {
       try {
-        const r = await axios.get(url, { timeout: 18000, headers: { 'User-Agent': 'XiaoQiBox' } });
+        const r = await axios.get(src.url, { timeout: 18000, headers: { 'User-Agent': 'XiaoQiBox' } });
         const text = typeof r.data === 'string' ? r.data : '';
         const lines = text.split(/\r?\n/);
         let current = null;
         for (const line of lines) {
           if (line.startsWith('#EXTINF:')) {
             const nameMatch = line.match(/,(.+)$/);
-            const groupMatch = line.match(/group-title="([^"]+)"/i) || line.match(/tvg-name="([^"]+)"/i);
+            const groupMatch = line.match(/group-title="([^"]+)"/i);
             current = {
               name: nameMatch ? nameMatch[1].trim() : 'Unknown',
-              group: groupMatch ? groupMatch[1] : ''
+              group: groupMatch ? groupMatch[1] : '',
+              sourceName: src.name
             };
           } else if (line.trim() && !line.startsWith('#') && current) {
             const chUrl = line.trim();
             const key = current.name + '|' + chUrl;
             if (!seen.has(key) && chUrl.startsWith('http')) {
               seen.add(key);
-              allChannels.push({ ...current, url: chUrl, source: url });
+              allChannels.push({ ...current, url: chUrl });
             }
             current = null;
           }
         }
-        console.log(`[XiaoQi Live] 成功解析 ${url} → 累计 ${allChannels.length} 频道`);
+        console.log(`[XiaoQi Live] ${src.name} 成功 → 累计 ${allChannels.length}`);
       } catch (e) {
-        console.log('[XiaoQi Live] 源失败:', url, e.message);
+        console.log(`[XiaoQi Live] ${src.name} 失败:`, e.message);
       }
     }
 
-    // 按频道名分组，然后探测可用性，保留最优两条
+    // 按名称分组，探测并保留最优两条
     const byName = {};
     for (const ch of allChannels) {
       const name = ch.name.replace(/\s+/g, ' ').trim();
@@ -110,17 +112,16 @@ async function crawlXiaoqiLives() {
     }
 
     const finalChannels = [];
-    const names = Object.keys(byName).slice(0, 300); // 控制探测数量
-    console.log(`[XiaoQi Live] 开始探测 ${names.length} 个频道名称的可用性...`);
+    const names = Object.keys(byName).slice(0, 250);
+    console.log(`[XiaoQi Live] 开始探测 ${names.length} 个频道（每个保留最优 2 条）...`);
 
     for (const name of names) {
-      const variants = byName[name];
+      const variants = byName[name].slice(0, 5);
       const probes = [];
-      for (const v of variants.slice(0, 4)) { // 每个名称最多探 4 条
+      for (const v of variants) {
         const p = await probeUrl(v.url);
         probes.push({ ...v, ...p });
       }
-      // 按可用性和速度排序，取前 2
       probes.sort((a, b) => {
         if (a.ok !== b.ok) return a.ok ? -1 : 1;
         return a.ms - b.ms;
@@ -132,13 +133,11 @@ async function crawlXiaoqiLives() {
             name: best.length > 1 ? `${name} 线路${i + 1}` : name,
             group: b.group,
             url: b.url,
-            ms: b.ms,
-            status: b.status
+            ms: b.ms
           });
         });
-      } else if (variants.length) {
-        // 全部探测失败也保留第一条
-        finalChannels.push({ name, group: variants[0].group, url: variants[0].url, ms: 9999 });
+      } else if (variants[0]) {
+        finalChannels.push({ name, group: variants[0].group, url: variants[0].url });
       }
     }
 
@@ -149,20 +148,20 @@ async function crawlXiaoqiLives() {
 
     for (const ch of finalChannels) {
       const n = (ch.name + ' ' + (ch.group || '')).toLowerCase();
-      if (n.includes('央视') || n.includes('cctv') || n.includes('cgtn') || n.includes('cctv-')) groups['央视'].push(ch);
+      if (n.includes('央视') || n.includes('cctv') || n.includes('cgtn')) groups['央视'].push(ch);
       else if (n.includes('卫视')) groups['卫视'].push(ch);
-      else if (n.includes('影视') || n.includes('电影') || n.includes('综艺') || n.includes('movie') || n.includes('剧场') || n.includes('少儿') || n.includes('动漫')) groups['影视特色'].push(ch);
-      else if (n.includes('海外') || n.includes('overseas') || n.includes('international') || n.includes('国际') || n.includes('bbc') || n.includes('cnn') || n.includes('nhk')) groups['海外'].push(ch);
-      else if (n.includes('港') || n.includes('澳') || n.includes('台') || n.includes('hongkong') || n.includes('taiwan') || n.includes('tvbs') || n.includes('凤凰')) groups['港澳台'].push(ch);
-      else if (n.includes('体育') || n.includes('sport') || n.includes('nba') || n.includes('足球') || n.includes('篮球')) groups['体育'].push(ch);
-      else if (n.includes('省') || n.includes('市') || n.includes('地方') || n.includes('卫视') === false && (n.includes('北京') || n.includes('上海') || n.includes('广东') || n.includes('浙江'))) groups['地方台'].push(ch);
+      else if (n.includes('影视') || n.includes('电影') || n.includes('综艺') || n.includes('movie') || n.includes('剧场') || n.includes('少儿')) groups['影视特色'].push(ch);
+      else if (n.includes('海外') || n.includes('overseas') || n.includes('国际') || n.includes('bbc') || n.includes('cnn')) groups['海外'].push(ch);
+      else if (n.includes('港') || n.includes('澳') || n.includes('台') || n.includes('hongkong') || n.includes('taiwan') || n.includes('凤凰')) groups['港澳台'].push(ch);
+      else if (n.includes('体育') || n.includes('sport') || n.includes('nba')) groups['体育'].push(ch);
+      else if (n.includes('省') || n.includes('市') || n.includes('地方')) groups['地方台'].push(ch);
       else groups['其他'].push(ch);
     }
 
     const result = [];
     for (const [group, chs] of Object.entries(groups)) {
       if (chs.length) {
-        const limited = chs.slice(0, group === '央视' || group === '卫视' ? 200 : 120);
+        const limited = chs.slice(0, group === '央视' || group === '卫视' ? 180 : 100);
         result.push({
           id: 'xiaoqi-' + group,
           name: `小七直播 - ${group}`,
@@ -178,10 +177,10 @@ async function crawlXiaoqiLives() {
     await db.read();
     db.data.xiaoqiLives = result;
     await db.write();
-    console.log(`[XiaoQi Live] 可用性检测完成，分组 ${result.length} 组，最终频道 ${finalChannels.length}`);
+    console.log(`[XiaoQi Live] 完成，分组 ${result.length} 组，最终保留频道 ${finalChannels.length}（已优选最优两条线路）`);
     return result;
   } catch (e) {
-    console.error('[XiaoQi Live] 爬取失败:', e.message);
+    console.error('[XiaoQi Live] 失败:', e.message);
     return [];
   }
 }
@@ -196,7 +195,7 @@ function scheduleDailyUpdate() {
     crawlXiaoqiLives();
     setInterval(crawlXiaoqiLives, 24 * 60 * 60 * 1000);
   }, delay);
-  console.log(`[XiaoQi Live] 已设置每天18:00自动更新，下次更新约 ${Math.round(delay/60000)} 分钟后`);
+  console.log(`[XiaoQi Live] 已设置每天18:00自动更新，下次约 ${Math.round(delay/60000)} 分钟后`);
 }
 
 async function initDB() { await db.read(); await db.write(); }
@@ -622,7 +621,7 @@ initDB().then(() => {
     console.log('========================================');
     console.log('欢迎使用xiaoqibox');
     console.log(`面板地址: http://0.0.0.0:${PORT}`);
-    console.log('小七直播：多源聚合 + 可用性检测（每频道保留最优两条线路）');
+    console.log('内置抓取模块已启用：多源聚合 + 可用性检测，保留最优两条线路');
     console.log('========================================');
   });
 });

@@ -8,6 +8,7 @@ const { JSONFile } = require('lowdb/node');
 const axios = require('axios');
 const vm = require('vm');
 const { exec } = require('child_process');
+const crypto = require('crypto');
 
 const PORT = process.env.PORT || 7812;
 const DATA_DIR = path.join(__dirname, '../data');
@@ -31,6 +32,10 @@ const BUILTIN_PARSES = [
 
 const BUILTIN_PIP = ['requests','beautifulsoup4','lxml','aiohttp','httpx','pycryptodome','m3u8','urllib3','chardet','fake-useragent','PyExecJS','cloudscraper','pyquery','parsel','tqdm','js2py','orjson'];
 const BUILTIN_NPM = ['axios','cheerio','crypto-js','moment','qs','node-fetch','tough-cookie','iconv-lite','media-typer','cryptography','requests','list'];
+
+function genToken() {
+  return crypto.randomBytes(8).toString('hex');
+}
 
 async function crawlXiaoqiLives() {
   try {
@@ -64,14 +69,8 @@ async function crawlXiaoqiLives() {
     }
 
     const groups = {
-      '央视': [],
-      '卫视': [],
-      '影视特色': [],
-      '海外': [],
-      '港澳台': [],
-      '地方台': [],
-      '体育': [],
-      '其他': []
+      '央视': [], '卫视': [], '影视特色': [], '海外': [],
+      '港澳台': [], '地方台': [], '体育': [], '其他': []
     };
     for (const ch of allChannels) {
       const n = (ch.name + ch.group).toLowerCase();
@@ -156,6 +155,7 @@ app.get('/', (req, res) => res.sendFile(path.join(__dirname, '../public/index.ht
 app.get('/api/data', async (req, res) => { await db.read(); res.json(db.data); });
 app.post('/api/settings/password', async (req, res) => { await db.read(); db.data.settings.password = req.body.password || ''; await db.write(); res.json({ok:true}); });
 
+// 爬虫检测并持久化结果
 app.post('/api/sources/test', async (req, res) => {
   const { id } = req.body;
   await db.read();
@@ -165,8 +165,14 @@ app.post('/api/sources/test', async (req, res) => {
     const testUrl = `${req.protocol}://${req.get('host')}/spider/${id}`;
     const r = await axios.get(testUrl, { timeout: 8000, params: { wd: '测试' } });
     const ok = r.status === 200 && r.data && (r.data.list || r.data.sites || Array.isArray(r.data));
+    src.available = ok;
+    src.lastTest = Date.now();
+    await db.write();
     res.json({ ok, status: r.status, sample: JSON.stringify(r.data).slice(0, 200) });
   } catch (e) {
+    src.available = false;
+    src.lastTest = Date.now();
+    await db.write();
     res.json({ ok: false, error: e.message });
   }
 });
@@ -236,10 +242,9 @@ app.get('/xiaoqi-live/:group.m3u', async (req, res) => {
   res.send(m3u);
 });
 
-// 用户管理
 app.post('/api/users', async (req, res) => {
   await db.read();
-  const user = { id: uuidv4(), name: req.body.name, key: req.body.key || '', created: Date.now() };
+  const user = { id: uuidv4(), name: req.body.name, key: req.body.key || genToken(), created: Date.now() };
   db.data.users = db.data.users || [];
   db.data.users.push(user);
   await db.write();
@@ -339,7 +344,7 @@ app.post('/api/github/list-folder', async (req, res) => {
       download_url: f.download_url,
       isSpider: f.name.endsWith('.js') || f.name.endsWith('.py')
     }));
-    res.json({ items });
+    res.json({ items, parent: folderPath ? folderPath.split('/').slice(0, -1).join('/') : null });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -385,13 +390,15 @@ app.post('/api/netdisks', async (req,res) => { await db.read(); const nd={id:uui
 
 app.post('/api/subscriptions', async (req,res) => {
   await db.read();
+  const token = req.body.token && req.body.token.trim() ? req.body.token.trim() : genToken();
   const sub = {
     id: uuidv4(),
     name: req.body.name,
     sources: req.body.sources || [],
-    lives: req.body.lives || [], // 选择的直播： custom:id 或 xiaoqi:group
+    lives: req.body.lives || [],
     netdiskMode: req.body.netdiskMode || 'local',
     format: req.body.format || 'tvbox',
+    token,
     created: Date.now()
   };
   db.data.subscriptions.push(sub);
@@ -428,6 +435,13 @@ app.get('/sub/:id', async (req,res) => {
   await db.read();
   const sub = db.data.subscriptions.find(s=>s.id===req.params.id);
   if (!sub) return res.status(404).send('not found');
+
+  // Token 校验
+  const reqToken = req.query.token || req.headers['x-token'] || '';
+  if (sub.token && reqToken !== sub.token) {
+    return res.status(403).json({ error: 'Token 无效或缺少' });
+  }
+
   logAccess('sub', sub.name);
   const mode = req.query.netdisk || sub.netdiskMode || 'local';
   const format = req.query.format || sub.format || 'tvbox';
@@ -446,7 +460,6 @@ app.get('/sub/:id', async (req,res) => {
     ext: ''
   }));
 
-  // 根据选择生成直播源
   const allLives = [];
   for (const sel of selectedLives) {
     if (sel.startsWith('custom:')) {
@@ -464,7 +477,6 @@ app.get('/sub/:id', async (req,res) => {
       });
     }
   }
-  // 如果没有选择任何直播，则默认加入所有
   if (!selectedLives.length) {
     (db.data.lives||[]).forEach(l => allLives.push({name:l.name, type:l.type||0, url:l.url, playerType:1}));
     (db.data.xiaoqiLives||[]).forEach(l => allLives.push({
@@ -531,13 +543,12 @@ app.all('/proxy/netdisk/:id/*', async (req,res) => {
 
 initDB().then(() => {
   scheduleDailyUpdate();
-  // 启动后立即尝试爬取一次
   setTimeout(crawlXiaoqiLives, 3000);
   app.listen(PORT, '0.0.0.0', () => {
     console.log('========================================');
     console.log('欢迎使用xiaoqibox');
     console.log(`面板地址: http://0.0.0.0:${PORT}`);
-    console.log('已内置小七直播（每天18:00更新）、爬虫检测、订阅选择与用户管理');
+    console.log('已支持订阅 Token、爬虫检测持久化、小七直播每日18:00更新');
     console.log('========================================');
   });
 });

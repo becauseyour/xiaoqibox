@@ -37,10 +37,28 @@ function genToken() {
   return crypto.randomBytes(8).toString('hex');
 }
 
-// 多源聚合的小七直播（优先央视/卫视/影视）
+// 简单可用性探测（短超时检测是否能拿到响应）
+async function probeUrl(url) {
+  try {
+    const start = Date.now();
+    const r = await axios.head(url, {
+      timeout: 5000,
+      maxRedirects: 3,
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+      validateStatus: () => true
+    });
+    const ms = Date.now() - start;
+    const ok = r.status >= 200 && r.status < 400;
+    return { ok, ms, status: r.status };
+  } catch (e) {
+    return { ok: false, ms: 9999, status: 0 };
+  }
+}
+
+// 多源聚合 + 可用性检测，每个频道名保留最优两条线路
 async function crawlXiaoqiLives() {
   try {
-    console.log('[XiaoQi Live] 开始多源聚合爬取...');
+    console.log('[XiaoQi Live] 开始多源聚合 + 可用性检测...');
     const sources = [
       'https://raw.githubusercontent.com/akiralereal/iptv/main/IPTV.m3u',
       'https://raw.githubusercontent.com/akiralereal/iptv/main/IPTV-overseas.m3u',
@@ -72,7 +90,7 @@ async function crawlXiaoqiLives() {
             const key = current.name + '|' + chUrl;
             if (!seen.has(key) && chUrl.startsWith('http')) {
               seen.add(key);
-              allChannels.push({ ...current, url: chUrl });
+              allChannels.push({ ...current, url: chUrl, source: url });
             }
             current = null;
           }
@@ -83,18 +101,53 @@ async function crawlXiaoqiLives() {
       }
     }
 
+    // 按频道名分组，然后探测可用性，保留最优两条
+    const byName = {};
+    for (const ch of allChannels) {
+      const name = ch.name.replace(/\s+/g, ' ').trim();
+      if (!byName[name]) byName[name] = [];
+      byName[name].push(ch);
+    }
+
+    const finalChannels = [];
+    const names = Object.keys(byName).slice(0, 300); // 控制探测数量
+    console.log(`[XiaoQi Live] 开始探测 ${names.length} 个频道名称的可用性...`);
+
+    for (const name of names) {
+      const variants = byName[name];
+      const probes = [];
+      for (const v of variants.slice(0, 4)) { // 每个名称最多探 4 条
+        const p = await probeUrl(v.url);
+        probes.push({ ...v, ...p });
+      }
+      // 按可用性和速度排序，取前 2
+      probes.sort((a, b) => {
+        if (a.ok !== b.ok) return a.ok ? -1 : 1;
+        return a.ms - b.ms;
+      });
+      const best = probes.filter(p => p.ok).slice(0, 2);
+      if (best.length) {
+        best.forEach((b, i) => {
+          finalChannels.push({
+            name: best.length > 1 ? `${name} 线路${i + 1}` : name,
+            group: b.group,
+            url: b.url,
+            ms: b.ms,
+            status: b.status
+          });
+        });
+      } else if (variants.length) {
+        // 全部探测失败也保留第一条
+        finalChannels.push({ name, group: variants[0].group, url: variants[0].url, ms: 9999 });
+      }
+    }
+
     const groups = {
-      '央视': [],
-      '卫视': [],
-      '影视特色': [],
-      '海外': [],
-      '港澳台': [],
-      '地方台': [],
-      '体育': [],
-      '其他': []
+      '央视': [], '卫视': [], '影视特色': [], '海外': [],
+      '港澳台': [], '地方台': [], '体育': [], '其他': []
     };
 
-    for (const ch of allChannels) {
+    for (const ch of finalChannels) {
       const n = (ch.name + ' ' + (ch.group || '')).toLowerCase();
       if (n.includes('央视') || n.includes('cctv') || n.includes('cgtn') || n.includes('cctv-')) groups['央视'].push(ch);
       else if (n.includes('卫视')) groups['卫视'].push(ch);
@@ -109,7 +162,6 @@ async function crawlXiaoqiLives() {
     const result = [];
     for (const [group, chs] of Object.entries(groups)) {
       if (chs.length) {
-        // 优先保留更多频道，但控制单组不过大
         const limited = chs.slice(0, group === '央视' || group === '卫视' ? 200 : 120);
         result.push({
           id: 'xiaoqi-' + group,
@@ -126,7 +178,7 @@ async function crawlXiaoqiLives() {
     await db.read();
     db.data.xiaoqiLives = result;
     await db.write();
-    console.log(`[XiaoQi Live] 多源聚合完成，分组 ${result.length} 组，总有效频道 ${allChannels.length}`);
+    console.log(`[XiaoQi Live] 可用性检测完成，分组 ${result.length} 组，最终频道 ${finalChannels.length}`);
     return result;
   } catch (e) {
     console.error('[XiaoQi Live] 爬取失败:', e.message);
@@ -570,7 +622,7 @@ initDB().then(() => {
     console.log('========================================');
     console.log('欢迎使用xiaoqibox');
     console.log(`面板地址: http://0.0.0.0:${PORT}`);
-    console.log('小七直播已支持多源聚合（每天18:00更新）');
+    console.log('小七直播：多源聚合 + 可用性检测（每频道保留最优两条线路）');
     console.log('========================================');
   });
 });

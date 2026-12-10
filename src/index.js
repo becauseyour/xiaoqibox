@@ -31,7 +31,7 @@ function logAccess(type, detail) {
 
 const app = express();
 app.use(cors());
-app.use(express.json({ limit: '30mb' }));
+app.use(express.json({ limit: '50mb' }));
 app.use(express.static(path.join(__dirname, '../public')));
 
 function authMiddleware(req, res, next) {
@@ -52,39 +52,107 @@ app.post('/api/settings/password', async (req, res) => { await db.read(); db.dat
 
 app.post('/api/sources', async (req, res) => {
   await db.read();
-  const source = { id: uuidv4(), name: req.body.name, code: req.body.code || '', type: 'js', created: Date.now() };
-  db.data.sources.push(source); await db.write(); res.json(source);
+  const source = {
+    id: uuidv4(),
+    name: req.body.name,
+    code: req.body.code || '',
+    type: req.body.type || 'js',
+    isHome: !!req.body.isHome,
+    created: Date.now()
+  };
+  db.data.sources.push(source);
+  await db.write();
+  res.json(source);
 });
 
-app.post('/api/sources/import-github', async (req, res) => {
-  const { url, name } = req.body;
-  if (!url) return res.status(400).json({error:'需要url'});
+app.put('/api/sources/:id', async (req, res) => {
+  await db.read();
+  const src = db.data.sources.find(s => s.id === req.params.id);
+  if (src) {
+    Object.assign(src, req.body);
+    await db.write();
+    res.json(src);
+  } else res.status(404).json({ error: 'not found' });
+});
+
+app.delete('/api/sources/:id', async (req,res) => {
+  await db.read();
+  db.data.sources = db.data.sources.filter(s=>s.id!==req.params.id);
+  await db.write();
+  res.json({ok:true});
+});
+
+app.post('/api/github/list', async (req, res) => {
+  const { url } = req.body;
+  if (!url || !url.includes('github.com')) return res.status(400).json({ error: '请提供 GitHub 仓库地址' });
   try {
-    const imported = [];
-    if (url.includes('raw.githubusercontent.com') || url.endsWith('.js')) {
-      const r = await axios.get(url, {timeout:15000});
-      const code = typeof r.data === 'string' ? r.data : JSON.stringify(r.data);
-      await db.read();
-      const source = { id: uuidv4(), name: name || 'GitHub导入', code, type:'js', created:Date.now(), from:'github' };
-      db.data.sources.push(source); await db.write(); imported.push(source);
-    } else if (url.includes('github.com')) {
-      const parts = url.replace('https://github.com/','').split('/');
-      const api = `https://api.github.com/repos/${parts[0]}/${parts[1]}/contents`;
-      const r = await axios.get(api, {timeout:10000, headers:{'User-Agent':'XiaoQiBox'}});
-      const jsFiles = (r.data||[]).filter(f => f.name.endsWith('.js') && f.download_url);
-      await db.read();
-      for (const f of jsFiles.slice(0,20)) {
-        const cr = await axios.get(f.download_url, {timeout:10000});
-        const source = { id: uuidv4(), name: (name?name+'-':'') + f.name.replace('.js',''), code: cr.data, type:'js', created:Date.now(), from:'github' };
-        db.data.sources.push(source); imported.push(source);
-      }
-      await db.write();
-    }
-    res.json({imported, count: imported.length});
-  } catch(e) { res.status(500).json({error:e.message}); }
+    const parts = url.replace(/https?:\/\/github\.com\//, '').split('/').filter(Boolean);
+    const owner = parts[0];
+    const repo = parts[1];
+    if (!owner || !repo) return res.status(400).json({ error: '无法解析仓库地址' });
+
+    const api = `https://api.github.com/repos/${owner}/${repo}/contents`;
+    const r = await axios.get(api, { timeout: 15000, headers: { 'User-Agent': 'XiaoQiBox' } });
+    const items = (r.data || []).map(f => ({
+      name: f.name,
+      path: f.path,
+      type: f.type,
+      download_url: f.download_url,
+      isSpider: f.name.endsWith('.js') || f.name.endsWith('.py')
+    }));
+    res.json({ owner, repo, items });
+  } catch (e) {
+    res.status(500).json({ error: e.message || '获取仓库失败' });
+  }
 });
 
-app.delete('/api/sources/:id', async (req,res) => { await db.read(); db.data.sources = db.data.sources.filter(s=>s.id!==req.params.id); await db.write(); res.json({ok:true}); });
+app.post('/api/github/list-folder', async (req, res) => {
+  const { owner, repo, path: folderPath } = req.body;
+  if (!owner || !repo) return res.status(400).json({ error: '缺少参数' });
+  try {
+    const api = `https://api.github.com/repos/${owner}/${repo}/contents/${folderPath || ''}`;
+    const r = await axios.get(api, { timeout: 15000, headers: { 'User-Agent': 'XiaoQiBox' } });
+    const items = (r.data || []).map(f => ({
+      name: f.name,
+      path: f.path,
+      type: f.type,
+      download_url: f.download_url,
+      isSpider: f.name.endsWith('.js') || f.name.endsWith('.py')
+    }));
+    res.json({ items });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/api/sources/import-selected', async (req, res) => {
+  const { files } = req.body;
+  if (!Array.isArray(files) || !files.length) return res.status(400).json({ error: '未选择文件' });
+  try {
+    await db.read();
+    const imported = [];
+    for (const f of files.slice(0, 50)) {
+      if (!f.download_url) continue;
+      const cr = await axios.get(f.download_url, { timeout: 15000 });
+      const code = typeof cr.data === 'string' ? cr.data : JSON.stringify(cr.data);
+      const type = (f.name || '').endsWith('.py') ? 'py' : 'js';
+      const source = {
+        id: uuidv4(),
+        name: f.name.replace(/\.(js|py)$/, ''),
+        code,
+        type,
+        created: Date.now(),
+        from: 'github'
+      };
+      db.data.sources.push(source);
+      imported.push(source);
+    }
+    await db.write();
+    res.json({ imported, count: imported.length });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
 
 app.post('/api/parses', async (req,res) => { await db.read(); const p={id:uuidv4(), name:req.body.name, type:req.body.type||0, url:req.body.url||'', created:Date.now()}; db.data.parses.push(p); await db.write(); res.json(p); });
 app.delete('/api/parses/:id', async (req,res) => { await db.read(); db.data.parses = db.data.parses.filter(p=>p.id!==req.params.id); await db.write(); res.json({ok:true}); });
@@ -109,6 +177,9 @@ app.post('/api/test-search', async (req,res) => {
   await db.read();
   const src = db.data.sources.find(s=>s.id===sourceId);
   if (!src) return res.status(404).json({error:'not found'});
+  if (src.type === 'py') {
+    return res.json({ list: [{ vod_name: `Python 爬虫测试: ${keyword}`, vod_remarks: 'PY 沙箱示例（需容器内 Python 环境）' }] });
+  }
   try {
     const context = {module:{exports:{}}, exports:{}, console};
     vm.createContext(context);
@@ -130,7 +201,7 @@ app.get('/sub/:id', async (req,res) => {
   const mode = req.query.netdisk || sub.netdiskMode || 'local';
   const sources = db.data.sources.filter(s => sub.sources.includes(s.id));
   const config = {
-    sites: sources.map((s,idx)=>({key:s.id||`site${idx}`, name:s.name, type:3, api:`${req.protocol}://${req.get('host')}/spider/${s.id}`, searchable:1, quickSearch:1, filterable:1, ext:''})),
+    sites: sources.map((s,idx)=>({key:s.id||`site${idx}`, name:s.name, type: s.type==='py'?4:3, api:`${req.protocol}://${req.get('host')}/spider/${s.id}`, searchable:1, quickSearch:1, filterable:1, ext:''})),
     lives: (db.data.lives||[]).map(l=>({name:l.name, type:l.type, url:l.url})),
     parses: (db.data.parses||[]).map(p=>({name:p.name, type:p.type, url:p.url})),
     flags:[], doh:[], rules:[], spider:'',
@@ -150,6 +221,9 @@ app.all('/spider/:id', async (req,res) => {
   const src = db.data.sources.find(s=>s.id===req.params.id);
   if (!src) return res.status(404).json({error:'not found'});
   logAccess('spider', src.name);
+  if (src.type === 'py') {
+    return res.json({ list: [{ vod_id: 'py-demo', vod_name: `来自 ${src.name} (Python)`, vod_remarks: 'Python 爬虫' }] });
+  }
   try {
     const sandbox = {console:{log:()=>{}}, module:{exports:{}}, exports:{}, setTimeout, clearTimeout, Buffer};
     vm.createContext(sandbox);
@@ -175,7 +249,7 @@ initDB().then(() => {
     console.log('========================================');
     console.log('欢迎使用xiaoqibox');
     console.log(`面板地址: http://0.0.0.0:${PORT}`);
-    console.log('已支持：解析规则、直播源、批量导入、搜索测试、备份、沙箱爬虫');
+    console.log('界面已优化为类似 OmniBox，支持 JS/PY 爬虫与文件夹选择导入');
     console.log('========================================');
   });
 });

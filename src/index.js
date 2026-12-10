@@ -17,7 +17,9 @@ if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 const dbFile = path.join(DATA_DIR, 'db.json');
 const adapter = new JSONFile(dbFile);
 const db = new Low(adapter, {
-  sources: [], netdisks: [], subscriptions: [], parses: [], lives: [], settings: { password: '' }, logs: [], deps: { pip: [], npm: [] }, xiaoqiLives: [], users: []
+  sources: [], netdisks: [], subscriptions: [], parses: [], lives: [],
+  settings: { password: '', adminSuffix: '', reverseProxy: '' },
+  logs: [], deps: { pip: [], npm: [] }, xiaoqiLives: [], users: []
 });
 
 const BUILTIN_PARSES = [
@@ -37,7 +39,6 @@ function genToken() {
   return crypto.randomBytes(8).toString('hex');
 }
 
-// 内置抓取源（多公开 M3U，启动后自动聚合）
 const BUILTIN_SCRAPE_SOURCES = [
   { name: 'akiralereal-精选', url: 'https://raw.githubusercontent.com/akiralereal/iptv/main/IPTV.m3u' },
   { name: 'akiralereal-海外', url: 'https://raw.githubusercontent.com/akiralereal/iptv/main/IPTV-overseas.m3u' },
@@ -47,7 +48,6 @@ const BUILTIN_SCRAPE_SOURCES = [
   { name: 'best-fan-卫视', url: 'https://raw.githubusercontent.com/best-fan/iptv-sources/main/cn_province.m3u8' }
 ];
 
-// 可用性探测（先 HEAD，失败再试短 GET）
 async function probeUrl(url) {
   const headers = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' };
   try {
@@ -65,7 +65,6 @@ async function probeUrl(url) {
   }
 }
 
-// 多源聚合 + 可用性检测，每个频道名称保留最优两条线路
 async function crawlXiaoqiLives() {
   try {
     console.log('[XiaoQi Live] 内置抓取模块启动，开始多源聚合...');
@@ -82,11 +81,7 @@ async function crawlXiaoqiLives() {
           if (line.startsWith('#EXTINF:')) {
             const nameMatch = line.match(/,(.+)$/);
             const groupMatch = line.match(/group-title="([^"]+)"/i);
-            current = {
-              name: nameMatch ? nameMatch[1].trim() : 'Unknown',
-              group: groupMatch ? groupMatch[1] : '',
-              sourceName: src.name
-            };
+            current = { name: nameMatch ? nameMatch[1].trim() : 'Unknown', group: groupMatch ? groupMatch[1] : '', sourceName: src.name };
           } else if (line.trim() && !line.startsWith('#') && current) {
             const chUrl = line.trim();
             const key = current.name + '|' + chUrl;
@@ -103,7 +98,6 @@ async function crawlXiaoqiLives() {
       }
     }
 
-    // 按名称分组，探测并保留最优两条
     const byName = {};
     for (const ch of allChannels) {
       const name = ch.name.replace(/\s+/g, ' ').trim();
@@ -113,7 +107,7 @@ async function crawlXiaoqiLives() {
 
     const finalChannels = [];
     const names = Object.keys(byName).slice(0, 250);
-    console.log(`[XiaoQi Live] 开始探测 ${names.length} 个频道（每个保留最优 2 条）...`);
+    console.log(`[XiaoQi Live] 开始探测 ${names.length} 个频道...`);
 
     for (const name of names) {
       const variants = byName[name].slice(0, 5);
@@ -177,7 +171,7 @@ async function crawlXiaoqiLives() {
     await db.read();
     db.data.xiaoqiLives = result;
     await db.write();
-    console.log(`[XiaoQi Live] 完成，分组 ${result.length} 组，最终保留频道 ${finalChannels.length}（已优选最优两条线路）`);
+    console.log(`[XiaoQi Live] 完成，分组 ${result.length} 组，最终保留频道 ${finalChannels.length}`);
     return result;
   } catch (e) {
     console.error('[XiaoQi Live] 失败:', e.message);
@@ -215,7 +209,7 @@ app.use(express.json({ limit: '50mb' }));
 app.use(express.static(path.join(__dirname, '../public')));
 
 function authMiddleware(req, res, next) {
-  if (req.path.startsWith('/sub/') || req.path.startsWith('/spider/') || req.path.startsWith('/proxy/') || req.path.startsWith('/xiaoqi-live/')) return next();
+  if (req.path.startsWith('/sub/') || req.path.startsWith('/spider/') || req.path.startsWith('/proxy/') || req.path.startsWith('/xiaoqi-live/') || req.path.startsWith('/rproxy/')) return next();
   db.read().then(() => {
     const pwd = db.data.settings?.password;
     if (!pwd) return next();
@@ -226,9 +220,71 @@ function authMiddleware(req, res, next) {
 }
 app.use(authMiddleware);
 
-app.get('/', (req, res) => res.sendFile(path.join(__dirname, '../public/index.html')));
+// 管理端访问后缀
+app.get('/', async (req, res) => {
+  await db.read();
+  const suffix = (db.data.settings?.adminSuffix || '').trim();
+  if (suffix && !req.path.endsWith('/' + suffix) && req.path !== '/') {
+    return res.status(404).send('Not Found');
+  }
+  res.sendFile(path.join(__dirname, '../public/index.html'));
+});
+
 app.get('/api/data', async (req, res) => { await db.read(); res.json(db.data); });
 app.post('/api/settings/password', async (req, res) => { await db.read(); db.data.settings.password = req.body.password || ''; await db.write(); res.json({ok:true}); });
+
+// 管理端后缀设置
+app.post('/api/settings/admin-suffix', async (req, res) => {
+  await db.read();
+  db.data.settings.adminSuffix = (req.body.suffix || '').trim().replace(/^\/+/, '');
+  await db.write();
+  res.json({ ok: true, suffix: db.data.settings.adminSuffix });
+});
+
+// 反代设置（简单前置代理前缀）
+app.post('/api/settings/reverse-proxy', async (req, res) => {
+  await db.read();
+  db.data.settings.reverseProxy = (req.body.prefix || '').trim();
+  await db.write();
+  res.json({ ok: true, prefix: db.data.settings.reverseProxy });
+});
+
+// 日志清理
+app.post('/api/settings/clear-logs', async (req, res) => {
+  await db.read();
+  db.data.logs = [];
+  await db.write();
+  // 尝试清理容器内的日志文件（如果存在）
+  try {
+    const logPath = path.join(DATA_DIR, 'app.log');
+    if (fs.existsSync(logPath)) fs.truncateSync(logPath, 0);
+  } catch(e) {}
+  console.log('[Settings] 日志已清理');
+  res.json({ ok: true });
+});
+
+// 简单反代接口（用于转发需要代理的流）
+app.all('/rproxy/*', async (req, res) => {
+  await db.read();
+  const prefix = db.data.settings?.reverseProxy || '';
+  if (!prefix) return res.status(400).send('未设置反代前缀');
+  const targetPath = req.path.replace('/rproxy/', '');
+  const targetUrl = prefix.replace(/\/$/, '') + '/' + targetPath + (req.url.includes('?') ? '?' + req.url.split('?')[1] : '');
+  try {
+    const r = await axios({
+      method: req.method,
+      url: targetUrl,
+      headers: { ...req.headers, host: undefined },
+      data: req.body,
+      responseType: 'stream',
+      timeout: 15000
+    });
+    res.set(r.headers);
+    r.data.pipe(res);
+  } catch (e) {
+    res.status(502).send('代理失败: ' + e.message);
+  }
+});
 
 app.post('/api/sources/test', async (req, res) => {
   const { id } = req.body;
@@ -621,7 +677,7 @@ initDB().then(() => {
     console.log('========================================');
     console.log('欢迎使用xiaoqibox');
     console.log(`面板地址: http://0.0.0.0:${PORT}`);
-    console.log('内置抓取模块已启用：多源聚合 + 可用性检测，保留最优两条线路');
+    console.log('设置已支持：日志清理 / 反代 / 管理端后缀');
     console.log('========================================');
   });
 });

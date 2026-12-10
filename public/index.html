@@ -30,6 +30,7 @@
     .tag { display: inline-block; background: #333; padding: 2px 8px; border-radius: 4px; margin: 2px; font-size: 0.85rem; }
     .status-ok { color: #4caf50; }
     .status-fail { color: #f44336; }
+    .check-group { margin: 8px 0; padding: 8px; background: #2a2a2a; border-radius: 6px; }
   </style>
 </head>
 <body>
@@ -41,6 +42,7 @@
     <button onclick="showTab('lives')">直播源</button>
     <button onclick="showTab('netdisk')">网盘管理</button>
     <button onclick="showTab('sub')">订阅管理</button>
+    <button onclick="showTab('users')">用户管理</button>
     <button onclick="showTab('deps')">依赖管理</button>
     <button onclick="showTab('test')">搜索测试</button>
     <button onclick="showTab('settings')">设置</button>
@@ -51,7 +53,7 @@
       <p>一站式影视聚合面板 · 专为 OK影视 / TVBox 接口生成优化</p>
       <p style="margin-top:12px;">全局依赖已预装 · 内置小七直播源（每天18:00自动更新）</p>
       <p style="margin-top:8px; opacity:0.8;">支持爬虫源可用性检测 · JS / Python 直接使用</p>
-      <p style="margin-top:6px; opacity:0.8;">订阅格式：TVBox / OK影视 / 影视仓 / 猫源</p>
+      <p style="margin-top:6px; opacity:0.8;">订阅可选择爬虫与直播源 · 用户管理</p>
     </div>
 
     <div id="sources" class="card" style="display:none;">
@@ -88,7 +90,7 @@
 
     <div id="lives" class="card" style="display:none;">
       <h3>直播源</h3>
-      <p>小七直播（内置，每天18:00自动更新，参考 akiralereal/iptv）</p>
+      <p>小七直播（内置，每天18:00自动更新，参考 akiralereal/iptv，含央视/卫视/影视等）</p>
       <button class="primary" onclick="refreshXiaoqi()">立即更新小七直播</button>
       <div id="xiaoqiList" style="margin:12px 0;"></div>
       <hr style="margin:16px 0; border-color:#444;">
@@ -132,9 +134,27 @@
           <option value="cat">猫源</option>
         </select>
       </div>
-      <div id="srcCheck"></div>
+      <div class="check-group">
+        <strong>选择爬虫源</strong>
+        <div id="srcCheck"></div>
+      </div>
+      <div class="check-group">
+        <strong>选择直播源（含小七直播分组）</strong>
+        <div id="liveCheck"></div>
+      </div>
       <button class="primary" onclick="addSub()">创建订阅</button>
       <div id="subList"></div>
+    </div>
+
+    <div id="users" class="card" style="display:none;">
+      <h3>用户管理（订阅访问控制）</h3>
+      <p>为订阅添加访问密钥或用户名，方便管理不同用户。</p>
+      <div class="row">
+        <input id="userName" placeholder="用户名 / 备注">
+        <input id="userKey" placeholder="访问密钥（可选）">
+      </div>
+      <button class="primary" onclick="addUser()">添加用户</button>
+      <div id="userList"></div>
     </div>
 
     <div id="deps" class="card" style="display:none;">
@@ -177,7 +197,7 @@
   </div>
 
   <script>
-    let data = { sources: [], netdisks: [], subscriptions: [], parses: [], lives: [], settings: {}, xiaoqiLives: [] };
+    let data = { sources: [], netdisks: [], subscriptions: [], parses: [], lives: [], settings: {}, xiaoqiLives: [], users: [] };
     let githubItems = [];
     let selectedPaths = new Set();
     let currentOwner = '', currentRepo = '';
@@ -233,8 +253,17 @@
       }).join('') || '<p>暂无订阅</p>';
 
       document.getElementById('srcCheck').innerHTML = (data.sources||[]).map(s =>
-        `<label><input type="checkbox" value="${s.id}"> ${s.name}</label><br>`
+        `<label><input type="checkbox" value="${s.id}" checked> ${s.name}</label><br>`
       ).join('') || '<p>请先添加爬虫</p>';
+
+      const liveChecks = [];
+      (data.lives||[]).forEach(l => liveChecks.push(`<label><input type="checkbox" value="custom:${l.id}" checked> 自定义: ${l.name}</label><br>`));
+      (data.xiaoqiLives||[]).forEach(l => liveChecks.push(`<label><input type="checkbox" value="xiaoqi:${l.group}" checked> 小七: ${l.name}</label><br>`));
+      document.getElementById('liveCheck').innerHTML = liveChecks.join('') || '<p>暂无直播源</p>';
+
+      document.getElementById('userList').innerHTML = (data.users||[]).map(u =>
+        `<div class="list-item">${u.name} ${u.key ? '<span class="tag">'+u.key+'</span>' : ''} <button class="primary small" onclick="delUser('${u.id}')">删除</button></div>`
+      ).join('') || '<p>暂无用户</p>';
 
       document.getElementById('testSrc').innerHTML = (data.sources||[]).map(s => `<option value="${s.id}">${s.name} (${s.type||'js'})</option>`).join('');
       document.getElementById('pwdStatus').textContent = data.settings?.password ? '已启用密码' : '未设置密码';
@@ -244,12 +273,14 @@
       try {
         const r = await fetch('/api/xiaoqi-lives');
         const lives = await r.json();
+        data.xiaoqiLives = lives;
         document.getElementById('xiaoqiList').innerHTML = (lives||[]).map(l =>
           `<div class="list-item">
             <div>${l.name} <span style="opacity:0.7">(${l.count||0} 频道)</span></div>
             <a class="sub-link" href="/xiaoqi-live/${encodeURIComponent(l.group)}.m3u" target="_blank">M3U</a>
           </div>`
         ).join('') || '<p>暂无（启动后会自动爬取）</p>';
+        render();
       } catch(e) {}
     }
 
@@ -418,11 +449,23 @@
       const netdiskMode = document.getElementById('netdiskMode').value;
       const format = document.getElementById('subFormat').value;
       const sources = Array.from(document.querySelectorAll('#srcCheck input:checked')).map(i=>i.value);
-      if (!name || !sources.length) return alert('请填写名称并选择源');
-      await fetch('/api/subscriptions', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name, sources, netdiskMode, format})});
+      const lives = Array.from(document.querySelectorAll('#liveCheck input:checked')).map(i=>i.value);
+      if (!name || !sources.length) return alert('请填写名称并选择至少一个爬虫');
+      await fetch('/api/subscriptions', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name, sources, lives, netdiskMode, format})});
       load();
     }
     async function delSub(id) { await fetch('/api/subscriptions/'+id,{method:'DELETE'}); load(); }
+
+    async function addUser() {
+      const name = document.getElementById('userName').value;
+      const key = document.getElementById('userKey').value;
+      if (!name) return alert('请填写用户名');
+      await fetch('/api/users', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name, key})});
+      document.getElementById('userName').value = '';
+      document.getElementById('userKey').value = '';
+      load();
+    }
+    async function delUser(id) { await fetch('/api/users/'+id,{method:'DELETE'}); load(); }
 
     async function doTest() {
       const sourceId = document.getElementById('testSrc').value;

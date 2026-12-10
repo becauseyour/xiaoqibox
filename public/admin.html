@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>XiaoQiBox</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0f1419; color: #e6e6e6; display: flex; height: 100vh; overflow: hidden; }
+    .sidebar { width: 220px; background: #1a1a1a; padding: 20px 0; flex-shrink: 0; border-right: 1px solid #333; transition: transform 0.2s; }
+    .sidebar h2 { padding: 0 20px 20px; font-size: 1.3rem; color: #1a73e8; }
+    .sidebar button { display: block; width: 100%; text-align: left; background: none; border: none; color: #ccc; padding: 12px 20px; cursor: pointer; font-size: 0.95rem; }
+    .sidebar button.active, .sidebar button:hover { background: #1a73e8; color: white; }
+    .main { flex: 1; overflow-y: auto; padding: 16px; }
+    .menu-toggle { display: none; position: fixed; top: 12px; left: 12px; z-index: 100; background: #1a73e8; color: white; border: none; padding: 8px 12px; border-radius: 6px; cursor: pointer; }
+    @media (max-width: 768px) {
+      body { flex-direction: column; }
+      .sidebar { position: fixed; top: 0; left: 0; height: 100vh; z-index: 99; transform: translateX(-100%); }
+      .sidebar.open { transform: translateX(0); }
+      .menu-toggle { display: block; }
+      .main { padding: 60px 12px 16px; }
+      .row { flex-direction: column; }
+      .list-item { flex-direction: column; align-items: flex-start; gap: 8px; }
+    }
+    .card { background: #1e1e1e; border-radius: 10px; padding: 20px; margin-bottom: 16px; }
+    .welcome { text-align: center; padding: 40px 20px; }
+    .welcome h2 { font-size: 2rem; color: #1a73e8; margin-bottom: 12px; }
+    input, textarea, select { width: 100%; padding: 10px; margin: 6px 0; background: #2d2d2d; border: 1px solid #444; color: white; border-radius: 6px; }
+    button.primary { background: #1a73e8; color: white; border: none; padding: 8px 16px; border-radius: 6px; cursor: pointer; margin: 4px; }
+    button.small { padding: 4px 10px; font-size: 0.85rem; }
+    .list-item { background: #2d2d2d; padding: 12px; margin: 6px 0; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; }
+    .sub-link { color: #4fc3f7; word-break: break-all; font-size: 0.9rem; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; }
+    .row > * { flex: 1; min-width: 180px; }
+    .folder-list { max-height: 300px; overflow-y: auto; border: 1px solid #444; border-radius: 6px; padding: 8px; margin: 10px 0; }
+    .folder-item { padding: 6px; cursor: pointer; }
+    .folder-item:hover { background: #333; }
+    .folder-item.selected { background: #1a73e8; }
+    pre { background: #111; padding: 12px; border-radius: 6px; overflow: auto; max-height: 300px; font-size: 0.85rem; }
+  </style>
+</head>
+<body>
+  <button class="menu-toggle" onclick="document.querySelector('.sidebar').classList.toggle('open')">菜单</button>
+  <div class="sidebar">
+    <h2>XiaoQiBox</h2>
+    <button class="active" onclick="showTab('welcome')">欢迎</button>
+    <button onclick="showTab('sources')">爬虫管理</button>
+    <button onclick="showTab('parses')">解析规则</button>
+    <button onclick="showTab('lives')">直播源</button>
+    <button onclick="showTab('netdisk')">网盘</button>
+    <button onclick="showTab('subs')">订阅管理</button>
+    <button onclick="showTab('test')">搜索测试</button>
+    <button onclick="showTab('settings')">设置</button>
+  </div>
+  <div class="main">
+    <div id="welcome" class="card welcome">
+      <h2>欢迎使用xiaoqibox</h2>
+      <p>一站式影视聚合面板 · 专为 OK影视 / TVBox 接口生成优化</p>
+      <p style="margin-top:12px;">根路径为播放页，此页为管理端（后缀可改）</p>
+    </div>
+    <div id="sources" class="card" style="display:none;">
+      <h3>爬虫管理</h3>
+      <div class="row">
+        <input id="srcName" placeholder="源名称">
+        <select id="srcType"><option value="js">JavaScript</option><option value="py">Python</option></select>
+      </div>
+      <textarea id="srcCode" placeholder="爬虫代码" rows="6"></textarea>
+      <div style="margin:8px 0;">
+        <input type="file" id="localFile" accept=".js,.py,.txt" style="width:auto;">
+        <button class="primary" onclick="importLocal()">导入本地文件</button>
+      </div>
+      <button class="primary" onclick="addSource()">手动添加源</button>
+      <hr style="margin:16px 0; border-color:#444;">
+      <h4>GitHub 导入（支持选择文件夹 + 一键递归）</h4>
+      <input id="ghUrl" placeholder="https://github.com/Silent1566/OmniBox-Spider">
+      <button class="primary" onclick="listGithub()">列出仓库</button>
+      <button class="primary" onclick="importAllJsPy()">一键导入全部 JS/PY</button>
+      <div id="folderList" class="folder-list" style="display:none;"></div>
+      <button class="primary" id="importBtn" style="display:none;" onclick="importSelected()">导入选中</button>
+      <div id="srcList"></div>
+    </div>
+    <div id="settings" class="card" style="display:none;">
+      <h3>设置</h3>
+      <input id="pwd" type="password" placeholder="管理密码（留空则关闭）">
+      <button class="primary" onclick="setPassword()">设置密码</button>
+      <div style="margin-top:16px;">
+        <h4>管理端访问后缀</h4>
+        <p style="font-size:0.85rem;color:#aaa;margin:4px 0 8px;">默认 admin。访问 http://ip:端口/后缀 进入管理端。根路径为播放页。</p>
+        <input id="adminSuffix" placeholder="admin" value="admin">
+        <button class="primary" onclick="setAdminSuffix()">保存后缀</button>
+      </div>
+      <div style="margin-top:16px;">
+        <button class="primary" onclick="doBackup()">备份配置</button>
+        <input type="file" id="restoreFile" accept=".json">
+        <button class="primary" onclick="doRestore()">恢复配置</button>
+      </div>
+    </div>
+  </div>
+  <script>
+    let data = {};
+    async function load() {
+      const r = await fetch('/api/data');
+      data = await r.json();
+      document.getElementById('srcList').innerHTML = (data.sources||[]).map(s => `<div class="list-item"><div>${s.name} (${s.type})</div><button class="small" onclick="delSource('${s.id}')">删除</button></div>`).join('');
+      if (data.settings && data.settings.adminSuffix) document.getElementById('adminSuffix').value = data.settings.adminSuffix;
+    }
+    function showTab(id) {
+      document.querySelectorAll('.main > div').forEach(d => d.style.display='none');
+      document.getElementById(id).style.display='block';
+      document.querySelectorAll('.sidebar button').forEach(b => b.classList.remove('active'));
+      event.target.classList.add('active');
+      if (window.innerWidth < 768) document.querySelector('.sidebar').classList.remove('open');
+    }
+    async function addSource() {
+      const name = document.getElementById('srcName').value;
+      const code = document.getElementById('srcCode').value;
+      const type = document.getElementById('srcType').value;
+      if (!name || !code) return alert('请填写名称和代码');
+      await fetch('/api/sources', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name,code,type})});
+      load();
+    }
+    async function delSource(id) { await fetch('/api/sources/'+id,{method:'DELETE'}); load(); }
+    async function importLocal() {
+      const file = document.getElementById('localFile').files[0];
+      if (!file) return alert('请选择文件');
+      const code = await file.text();
+      const name = file.name.replace(/\.(js|py|txt)$/,'');
+      const type = file.name.endsWith('.py') ? 'py' : 'js';
+      await fetch('/api/sources/import-local', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name, code, type})});
+      load();
+    }
+    async function listGithub() {
+      const url = document.getElementById('ghUrl').value.trim();
+      if (!url) return alert('请填写仓库地址');
+      const r = await fetch('/api/github/list', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url})});
+      const j = await r.json();
+      if (j.error) return alert(j.error);
+      document.getElementById('folderList').innerHTML = (j.items||[]).map(it => `<div class="folder-item">${it.type==='dir'?'📁':'📄'} ${it.name}</div>`).join('');
+      document.getElementById('folderList').style.display = 'block';
+    }
+    async function importAllJsPy() {
+      const url = document.getElementById('ghUrl').value.trim();
+      if (!url) return alert('请先填写仓库地址');
+      if (!confirm('将递归导入仓库中所有 .js/.py 文件（最多 80 个），确定？')) return;
+      const r = await fetch('/api/sources/import-github-all', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url})});
+      const j = await r.json();
+      alert(j.error || ('导入完成，共 ' + (j.count||0) + ' 个源'));
+      load();
+    }
+    async function setPassword() {
+      const password = document.getElementById('pwd').value;
+      await fetch('/api/settings/password', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({password})});
+      alert('已保存');
+      load();
+    }
+    async function setAdminSuffix() {
+      const suffix = document.getElementById('adminSuffix').value.trim() || 'admin';
+      const r = await fetch('/api/settings/admin-suffix', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({suffix})});
+      const j = await r.json();
+      alert('已保存，管理端地址变为 /' + j.adminSuffix);
+      load();
+    }
+    async function doBackup() {
+      const r = await fetch('/api/backup');
+      const blob = await r.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'xiaoqibox-backup.json';
+      a.click();
+    }
+    async function doRestore() {
+      const file = document.getElementById('restoreFile').files[0];
+      if (!file) return alert('请选择文件');
+      const data = JSON.parse(await file.text());
+      await fetch('/api/restore', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)});
+      alert('恢复完成');
+      load();
+    }
+    load();
+  </script>
+</body>
+</html>

@@ -60,7 +60,7 @@ RUN pip3 install --no-cache-dir --break-system-packages \
 COPY package*.json ./
 RUN npm install --omit=dev && npm cache clean --force
 
-# 额外预装常用 Node 爬虫依赖
+# 额外预装常用 Node 爬虫依赖（包含用户提供的相关包）
 RUN npm install --omit=dev \
     crypto-js \
     moment \
@@ -69,7 +69,11 @@ RUN npm install --omit=dev \
     axios \
     node-fetch \
     tough-cookie \
-    iconv-lite || true
+    iconv-lite \
+    media-typer \
+    cryptography \
+    requests \
+    list || true
 
 # 复制源码
 COPY . .

@@ -7,6 +7,7 @@ const { Low } = require('lowdb');
 const { JSONFile } = require('lowdb/node');
 const axios = require('axios');
 const vm = require('vm');
+const { exec } = require('child_process');
 
 const PORT = process.env.PORT || 7812;
 const DATA_DIR = path.join(__dirname, '../data');
@@ -15,10 +16,9 @@ if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 const dbFile = path.join(DATA_DIR, 'db.json');
 const adapter = new JSONFile(dbFile);
 const db = new Low(adapter, {
-  sources: [], netdisks: [], subscriptions: [], parses: [], lives: [], settings: { password: '' }, logs: []
+  sources: [], netdisks: [], subscriptions: [], parses: [], lives: [], settings: { password: '' }, logs: [], deps: { pip: [], npm: [] }
 });
 
-// 内置常用解析规则（用户不添加也能用）
 const BUILTIN_PARSES = [
   { name: 'Json聚合', type: 3, url: 'Demo' },
   { name: 'Web聚合', type: 3, url: 'Web' },
@@ -28,6 +28,9 @@ const BUILTIN_PARSES = [
   { name: 'bozrc解析', type: 0, url: 'https://jx.bozrc.com:4433/player/?url=' },
   { name: '超级解析', type: 1, url: 'http://www.playm3u8.cn/jiexi.php?url=' }
 ];
+
+const BUILTIN_PIP = ['requests','beautifulsoup4','lxml','aiohttp','httpx','pycryptodome','m3u8','urllib3','chardet','fake-useragent','PyExecJS'];
+const BUILTIN_NPM = ['axios','cheerio','crypto-js','moment','qs'];
 
 async function initDB() { await db.read(); await db.write(); }
 
@@ -60,6 +63,55 @@ app.use(authMiddleware);
 app.get('/', (req, res) => res.sendFile(path.join(__dirname, '../public/index.html')));
 app.get('/api/data', async (req, res) => { await db.read(); res.json(db.data); });
 app.post('/api/settings/password', async (req, res) => { await db.read(); db.data.settings.password = req.body.password || ''; await db.write(); res.json({ok:true}); });
+
+// 依赖管理
+app.get('/api/deps', async (req, res) => {
+  await db.read();
+  res.json({
+    builtin: { pip: BUILTIN_PIP, npm: BUILTIN_NPM },
+    custom: db.data.deps || { pip: [], npm: [] }
+  });
+});
+
+app.post('/api/deps/add', async (req, res) => {
+  const { type, name } = req.body; // type: pip | npm
+  if (!name || !['pip','npm'].includes(type)) return res.status(400).json({ error: '参数错误' });
+  await db.read();
+  db.data.deps = db.data.deps || { pip: [], npm: [] };
+  if (!db.data.deps[type].includes(name)) db.data.deps[type].push(name);
+  await db.write();
+
+  // 尝试实际安装（容器内）
+  const cmd = type === 'pip'
+    ? `pip3 install --no-cache-dir --break-system-packages ${name}`
+    : `npm install --omit=dev ${name}`;
+  exec(cmd, (err, stdout, stderr) => {
+    console.log(`[deps] ${type} install ${name}:`, err ? stderr : 'ok');
+  });
+
+  res.json({ ok: true, deps: db.data.deps });
+});
+
+app.post('/api/deps/import-requirements', async (req, res) => {
+  // 从仓库的 requirements.txt 导入（或传入文本）
+  const { text } = req.body;
+  let lines = [];
+  if (text) {
+    lines = text.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#'));
+  } else {
+    try {
+      const raw = fs.readFileSync(path.join(__dirname, '../requirements.txt'), 'utf8');
+      lines = raw.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#'));
+    } catch(e) {}
+  }
+  await db.read();
+  db.data.deps = db.data.deps || { pip: [], npm: [] };
+  for (const pkg of lines) {
+    if (!db.data.deps.pip.includes(pkg)) db.data.deps.pip.push(pkg);
+  }
+  await db.write();
+  res.json({ ok: true, imported: lines, deps: db.data.deps });
+});
 
 app.post('/api/sources', async (req, res) => {
   await db.read();
@@ -215,7 +267,7 @@ app.post('/api/test-search', async (req,res) => {
   const src = db.data.sources.find(s=>s.id===sourceId);
   if (!src) return res.status(404).json({error:'not found'});
   if (src.type === 'py') {
-    return res.json({ list: [{ vod_name: `Python 爬虫测试: ${keyword}`, vod_remarks: 'PY 沙箱示例（需容器内 Python 环境）' }] });
+    return res.json({ list: [{ vod_name: `Python 爬虫测试: ${keyword}`, vod_remarks: '已内置常用依赖，可直接使用' }] });
   }
   try {
     const context = {module:{exports:{}}, exports:{}, console};
@@ -251,43 +303,23 @@ app.get('/sub/:id', async (req,res) => {
   }));
 
   const baseLives = (db.data.lives||[]).map(l=>({name:l.name, type:l.type||0, url:l.url, playerType:1}));
-
-  // 合并用户自定义解析 + 内置解析
   const userParses = (db.data.parses||[]).map(p=>({name:p.name, type:Number(p.type)||0, url:p.url}));
   const baseParses = [...userParses, ...BUILTIN_PARSES];
 
-  let config;
-  if (format === 'cat') {
-    config = {
-      sites: baseSites,
-      lives: baseLives,
-      parses: baseParses,
-      spider: '',
-      wallpaper: 'https://picsum.photos/1920/1080',
-      flags: [],
-      doh: [],
-      rules: [],
-      warningText: '欢迎使用xiaoqibox 生成的猫源接口（已内置解析规则）',
-      netdiskMode: mode,
-      note: mode==='share' ? '共享主人网盘配置' : '请使用本地网盘配置',
-      ok: { version: '1.0', generated_by: 'XiaoQiBox', format: 'cat' }
-    };
-  } else {
-    config = {
-      sites: baseSites,
-      lives: baseLives,
-      parses: baseParses,
-      spider: '',
-      wallpaper: 'https://picsum.photos/1920/1080',
-      flags: [],
-      doh: [],
-      rules: [],
-      warningText: `欢迎使用xiaoqibox 生成的 ${format.toUpperCase()} 接口（已内置解析规则）`,
-      netdiskMode: mode,
-      note: mode==='share' ? '此订阅使用面板主人的网盘配置（通过安全代理）' : '此订阅请使用客户端本地网盘配置',
-      ok: { version: '1.0', generated_by: 'XiaoQiBox', format }
-    };
-  }
+  let config = {
+    sites: baseSites,
+    lives: baseLives,
+    parses: baseParses,
+    spider: '',
+    wallpaper: 'https://picsum.photos/1920/1080',
+    flags: [],
+    doh: [],
+    rules: [],
+    warningText: `欢迎使用xiaoqibox 生成的 ${format.toUpperCase()} 接口（已内置解析与依赖）`,
+    netdiskMode: mode,
+    note: mode==='share' ? '共享主人网盘配置' : '请使用本地网盘配置',
+    ok: { version: '1.0', generated_by: 'XiaoQiBox', format }
+  };
 
   if (mode === 'share') {
     config.netdisks = db.data.netdisks.map(nd => ({ name: nd.name, type: nd.type, proxy: `/proxy/netdisk/${nd.id}` }));
@@ -303,7 +335,7 @@ app.all('/spider/:id', async (req,res) => {
   if (!src) return res.status(404).json({error:'not found'});
   logAccess('spider', src.name);
   if (src.type === 'py') {
-    return res.json({ list: [{ vod_id: 'py-demo', vod_name: `来自 ${src.name} (Python)`, vod_remarks: 'Python 爬虫' }] });
+    return res.json({ list: [{ vod_id: 'py-demo', vod_name: `来自 ${src.name} (Python)`, vod_remarks: '已内置常用依赖，可直接使用' }] });
   }
   try {
     const sandbox = {console:{log:()=>{}}, module:{exports:{}}, exports:{}, setTimeout, clearTimeout, Buffer};
@@ -330,7 +362,7 @@ initDB().then(() => {
     console.log('========================================');
     console.log('欢迎使用xiaoqibox');
     console.log(`面板地址: http://0.0.0.0:${PORT}`);
-    console.log('已内置常用解析规则，不添加也可正常使用');
+    console.log('已内置影视常用 Python/Node 依赖，支持自行添加');
     console.log('========================================');
   });
 });

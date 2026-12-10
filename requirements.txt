@@ -1,5 +1,6 @@
-# 影视类 Python 爬虫常用依赖
+# XiaoQiBox 影视类 Python 爬虫常用依赖
 # 可在面板「依赖管理」中一键导入
+# 大部分已在镜像中预装
 requests
 beautifulsoup4
 lxml
@@ -11,3 +12,15 @@ urllib3
 chardet
 fake-useragent
 PyExecJS
+cloudscraper
+pyquery
+parsel
+tqdm
+pyaes
+js2py
+orjson
+ujson
+cchardet
+certifi
+idna
+charset-normalizer

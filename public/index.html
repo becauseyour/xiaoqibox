@@ -28,6 +28,8 @@
     .folder-item.selected { background: #1a73e8; }
     pre { background: #111; padding: 12px; border-radius: 6px; overflow: auto; max-height: 300px; font-size: 0.85rem; }
     .tag { display: inline-block; background: #333; padding: 2px 8px; border-radius: 4px; margin: 2px; font-size: 0.85rem; }
+    .status-ok { color: #4caf50; }
+    .status-fail { color: #f44336; }
   </style>
 </head>
 <body>
@@ -47,8 +49,8 @@
     <div id="welcome" class="card welcome">
       <h2>欢迎使用xiaoqibox</h2>
       <p>一站式影视聚合面板 · 专为 OK影视 / TVBox 接口生成优化</p>
-      <p style="margin-top:12px;">全局依赖已预装（影视 Python/JS 常用包） · 网盘仅个人使用</p>
-      <p style="margin-top:8px; opacity:0.8;">支持 JS / Python 爬虫直接使用 · 可自行添加依赖</p>
+      <p style="margin-top:12px;">全局依赖已预装 · 内置小七直播源（每天18:00自动更新）</p>
+      <p style="margin-top:8px; opacity:0.8;">支持爬虫源可用性检测 · JS / Python 直接使用</p>
       <p style="margin-top:6px; opacity:0.8;">订阅格式：TVBox / OK影视 / 影视仓 / 猫源</p>
     </div>
 
@@ -86,6 +88,11 @@
 
     <div id="lives" class="card" style="display:none;">
       <h3>直播源</h3>
+      <p>小七直播（内置，每天18:00自动更新，参考 akiralereal/iptv）</p>
+      <button class="primary" onclick="refreshXiaoqi()">立即更新小七直播</button>
+      <div id="xiaoqiList" style="margin:12px 0;"></div>
+      <hr style="margin:16px 0; border-color:#444;">
+      <h4>自定义直播</h4>
       <div class="row">
         <input id="lName" placeholder="名称">
         <input id="lUrl" placeholder="直播地址">
@@ -170,7 +177,7 @@
   </div>
 
   <script>
-    let data = { sources: [], netdisks: [], subscriptions: [], parses: [], lives: [], settings: {} };
+    let data = { sources: [], netdisks: [], subscriptions: [], parses: [], lives: [], settings: {}, xiaoqiLives: [] };
     let githubItems = [];
     let selectedPaths = new Set();
     let currentOwner = '', currentRepo = '';
@@ -183,6 +190,7 @@
       } else data = await r.json();
       render();
       loadDeps();
+      loadXiaoqi();
     }
 
     function showTab(id) {
@@ -193,15 +201,17 @@
     }
 
     function render() {
-      document.getElementById('srcList').innerHTML = (data.sources||[]).map(s =>
-        `<div class="list-item">
-          <div>${s.name} <span style="opacity:0.7">(${s.type||'js'}${s.from==='github'?' · GH':s.from==='local'?' · 本地':''})</span></div>
+      document.getElementById('srcList').innerHTML = (data.sources||[]).map(s => {
+        const status = s.available === true ? '<span class="status-ok">✓ 可用</span>' : s.available === false ? '<span class="status-fail">✗ 不可用</span>' : '';
+        return `<div class="list-item">
+          <div>${s.name} <span style="opacity:0.7">(${s.type||'js'}${s.from==='github'?' · GH':s.from==='local'?' · 本地':''})</span> ${status}</div>
           <div>
+            <button class="primary small" onclick="testSource('${s.id}')">检测</button>
             <button class="primary small" onclick="editSource('${s.id}')">编辑</button>
             <button class="primary small" onclick="delSource('${s.id}')">删除</button>
           </div>
-        </div>`
-      ).join('') || '<p>暂无爬虫源</p>';
+        </div>`;
+      }).join('') || '<p>暂无爬虫源</p>';
 
       document.getElementById('parseList').innerHTML = (data.parses||[]).map(p =>
         `<div class="list-item">${p.name} <button class="primary small" onclick="delParse('${p.id}')">删除</button></div>`
@@ -228,6 +238,35 @@
 
       document.getElementById('testSrc').innerHTML = (data.sources||[]).map(s => `<option value="${s.id}">${s.name} (${s.type||'js'})</option>`).join('');
       document.getElementById('pwdStatus').textContent = data.settings?.password ? '已启用密码' : '未设置密码';
+    }
+
+    async function loadXiaoqi() {
+      try {
+        const r = await fetch('/api/xiaoqi-lives');
+        const lives = await r.json();
+        document.getElementById('xiaoqiList').innerHTML = (lives||[]).map(l =>
+          `<div class="list-item">
+            <div>${l.name} <span style="opacity:0.7">(${l.count||0} 频道)</span></div>
+            <a class="sub-link" href="/xiaoqi-live/${encodeURIComponent(l.group)}.m3u" target="_blank">M3U</a>
+          </div>`
+        ).join('') || '<p>暂无（启动后会自动爬取）</p>';
+      } catch(e) {}
+    }
+
+    async function refreshXiaoqi() {
+      const r = await fetch('/api/xiaoqi-lives/refresh', {method:'POST'});
+      const j = await r.json();
+      alert(j.ok ? `更新完成，分组 ${j.count} 组` : '更新失败');
+      loadXiaoqi();
+    }
+
+    async function testSource(id) {
+      const r = await fetch('/api/sources/test', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id})});
+      const j = await r.json();
+      const s = data.sources.find(x => x.id === id);
+      if (s) s.available = j.ok;
+      alert(j.ok ? '可用' : ('不可用: ' + (j.error||'')));
+      render();
     }
 
     async function loadDeps() {

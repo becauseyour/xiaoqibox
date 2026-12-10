@@ -1,0 +1,13 @@
+# 影视类 Python 爬虫常用依赖
+# 可在面板「依赖管理」中一键导入
+requests
+beautifulsoup4
+lxml
+aiohttp
+httpx
+pycryptodome
+m3u8
+urllib3
+chardet
+fake-useragent
+PyExecJS

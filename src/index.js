@@ -16,7 +16,7 @@ if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 const dbFile = path.join(DATA_DIR, 'db.json');
 const adapter = new JSONFile(dbFile);
 const db = new Low(adapter, {
-  sources: [], netdisks: [], subscriptions: [], parses: [], lives: [], settings: { password: '' }, logs: [], deps: { pip: [], npm: [] }
+  sources: [], netdisks: [], subscriptions: [], parses: [], lives: [], settings: { password: '' }, logs: [], deps: { pip: [], npm: [] }, xiaoqiLives: []
 });
 
 const BUILTIN_PARSES = [
@@ -31,6 +31,102 @@ const BUILTIN_PARSES = [
 
 const BUILTIN_PIP = ['requests','beautifulsoup4','lxml','aiohttp','httpx','pycryptodome','m3u8','urllib3','chardet','fake-useragent','PyExecJS','cloudscraper','pyquery','parsel','tqdm','js2py','orjson'];
 const BUILTIN_NPM = ['axios','cheerio','crypto-js','moment','qs','node-fetch','tough-cookie','iconv-lite','media-typer','cryptography','requests','list'];
+
+// 小七直播源爬取（参考 akiralereal/iptv）
+async function crawlXiaoqiLives() {
+  try {
+    console.log('[XiaoQi Live] 开始爬取直播源...');
+    const urls = [
+      'https://raw.githubusercontent.com/akiralereal/iptv/main/IPTV.m3u',
+      'https://raw.githubusercontent.com/akiralereal/iptv/main/IPTV-overseas.m3u'
+    ];
+    let allChannels = [];
+    for (const url of urls) {
+      try {
+        const r = await axios.get(url, { timeout: 20000 });
+        const text = r.data;
+        const lines = text.split('\n');
+        let current = null;
+        for (const line of lines) {
+          if (line.startsWith('#EXTINF:')) {
+            const nameMatch = line.match(/,(.+)$/);
+            const groupMatch = line.match(/group-title="([^"]+)"/);
+            current = {
+              name: nameMatch ? nameMatch[1].trim() : 'Unknown',
+              group: groupMatch ? groupMatch[1] : '其他'
+            };
+          } else if (line.trim() && !line.startsWith('#') && current) {
+            current.url = line.trim();
+            allChannels.push(current);
+            current = null;
+          }
+        }
+      } catch (e) { console.log('Crawl fail:', url, e.message); }
+    }
+
+    // 分组规则
+    const groups = {
+      '央视': [],
+      '卫视': [],
+      '影视特色': [],
+      '海外': [],
+      '港澳台': [],
+      '地方台': [],
+      '体育': [],
+      '其他': []
+    };
+    for (const ch of allChannels) {
+      const n = (ch.name + ch.group).toLowerCase();
+      if (n.includes('央视') || n.includes('cctv') || n.includes('cgtn')) groups['央视'].push(ch);
+      else if (n.includes('卫视')) groups['卫视'].push(ch);
+      else if (n.includes('影视') || n.includes('电影') || n.includes('综艺') || n.includes('movie')) groups['影视特色'].push(ch);
+      else if (n.includes('海外') || n.includes('overseas') || n.includes('international') || n.includes('国际')) groups['海外'].push(ch);
+      else if (n.includes('港') || n.includes('澳') || n.includes('台') || n.includes('hongkong') || n.includes('taiwan')) groups['港澳台'].push(ch);
+      else if (n.includes('体育') || n.includes('sport') || n.includes('nba')) groups['体育'].push(ch);
+      else if (n.includes('省') || n.includes('市') || n.includes('地方')) groups['地方台'].push(ch);
+      else groups['其他'].push(ch);
+    }
+
+    const result = [];
+    for (const [group, chs] of Object.entries(groups)) {
+      if (chs.length) {
+        result.push({
+          id: 'xiaoqi-' + group,
+          name: `小七直播 - ${group}`,
+          type: 0,
+          url: '', // 将生成 m3u 地址
+          channels: chs.slice(0, 100), // 限制数量
+          group,
+          updated: Date.now(),
+          count: chs.length
+        });
+      }
+    }
+
+    await db.read();
+    db.data.xiaoqiLives = result;
+    await db.write();
+    console.log(`[XiaoQi Live] 爬取完成，分组 ${result.length} 组，总频道 ${allChannels.length}`);
+    return result;
+  } catch (e) {
+    console.error('[XiaoQi Live] 爬取失败:', e.message);
+    return [];
+  }
+}
+
+// 每天 18:00 更新
+function scheduleDailyUpdate() {
+  const now = new Date();
+  const target = new Date(now);
+  target.setHours(18, 0, 0, 0);
+  if (target <= now) target.setDate(target.getDate() + 1);
+  const delay = target - now;
+  setTimeout(() => {
+    crawlXiaoqiLives();
+    setInterval(crawlXiaoqiLives, 24 * 60 * 60 * 1000);
+  }, delay);
+  console.log(`[XiaoQi Live] 已设置每天18:00自动更新，下次更新约 ${Math.round(delay/60000)} 分钟后`);
+}
 
 async function initDB() { await db.read(); await db.write(); }
 
@@ -64,6 +160,23 @@ app.get('/', (req, res) => res.sendFile(path.join(__dirname, '../public/index.ht
 app.get('/api/data', async (req, res) => { await db.read(); res.json(db.data); });
 app.post('/api/settings/password', async (req, res) => { await db.read(); db.data.settings.password = req.body.password || ''; await db.write(); res.json({ok:true}); });
 
+// 爬虫源可用性检测
+app.post('/api/sources/test', async (req, res) => {
+  const { id } = req.body;
+  await db.read();
+  const src = db.data.sources.find(s => s.id === id);
+  if (!src) return res.status(404).json({ error: 'not found' });
+  try {
+    // 简单检测：尝试调用爬虫接口
+    const testUrl = `${req.protocol}://${req.get('host')}/spider/${id}`;
+    const r = await axios.get(testUrl, { timeout: 8000, params: { wd: '测试' } });
+    const ok = r.status === 200 && r.data && (r.data.list || r.data.sites || Array.isArray(r.data));
+    res.json({ ok, status: r.status, sample: JSON.stringify(r.data).slice(0, 200) });
+  } catch (e) {
+    res.json({ ok: false, error: e.message });
+  }
+});
+
 // 依赖管理
 app.get('/api/deps', async (req, res) => {
   await db.read();
@@ -74,21 +187,16 @@ app.get('/api/deps', async (req, res) => {
 });
 
 app.post('/api/deps/add', async (req, res) => {
-  const { type, name } = req.body; // type: pip | npm
+  const { type, name } = req.body;
   if (!name || !['pip','npm'].includes(type)) return res.status(400).json({ error: '参数错误' });
   await db.read();
   db.data.deps = db.data.deps || { pip: [], npm: [] };
   if (!db.data.deps[type].includes(name)) db.data.deps[type].push(name);
   await db.write();
-
-  // 尝试实际安装（容器内）
   const cmd = type === 'pip'
     ? `pip3 install --no-cache-dir --break-system-packages ${name}`
     : `npm install --omit=dev ${name}`;
-  exec(cmd, (err, stdout, stderr) => {
-    console.log(`[deps] ${type} install ${name}:`, err ? stderr : 'ok');
-  });
-
+  exec(cmd, (err) => console.log(`[deps] ${type} ${name}:`, err ? 'fail' : 'ok'));
   res.json({ ok: true, deps: db.data.deps });
 });
 
@@ -112,6 +220,31 @@ app.post('/api/deps/import-requirements', async (req, res) => {
   res.json({ ok: true, imported: lines, deps: db.data.deps });
 });
 
+// 小七直播接口
+app.get('/api/xiaoqi-lives', async (req, res) => {
+  await db.read();
+  res.json(db.data.xiaoqiLives || []);
+});
+
+app.post('/api/xiaoqi-lives/refresh', async (req, res) => {
+  const result = await crawlXiaoqiLives();
+  res.json({ ok: true, count: result.length });
+});
+
+app.get('/xiaoqi-live/:group.m3u', async (req, res) => {
+  await db.read();
+  const group = req.params.group;
+  const item = (db.data.xiaoqiLives || []).find(l => l.group === group);
+  if (!item) return res.status(404).send('#EXTM3U\n');
+  let m3u = '#EXTM3U\n';
+  for (const ch of item.channels || []) {
+    m3u += `#EXTINF:-1 group-title="${group}",${ch.name}\n${ch.url}\n`;
+  }
+  res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+  res.send(m3u);
+});
+
+// 其他原有接口保持
 app.post('/api/sources', async (req, res) => {
   await db.read();
   const source = {
@@ -120,7 +253,8 @@ app.post('/api/sources', async (req, res) => {
     code: req.body.code || '',
     type: req.body.type || 'js',
     isHome: !!req.body.isHome,
-    created: Date.now()
+    created: Date.now(),
+    available: null
   };
   db.data.sources.push(source);
   await db.write();
@@ -147,7 +281,8 @@ app.post('/api/sources/import-local', async (req, res) => {
     code,
     type: type || (code.includes('def ') || code.includes('import ') ? 'py' : 'js'),
     created: Date.now(),
-    from: 'local'
+    from: 'local',
+    available: null
   };
   db.data.sources.push(source);
   await db.write();
@@ -169,7 +304,6 @@ app.post('/api/github/list', async (req, res) => {
     const owner = parts[0];
     const repo = parts[1];
     if (!owner || !repo) return res.status(400).json({ error: '无法解析仓库地址' });
-
     const api = `https://api.github.com/repos/${owner}/${repo}/contents`;
     const r = await axios.get(api, { timeout: 15000, headers: { 'User-Agent': 'XiaoQiBox' } });
     const items = (r.data || []).map(f => ({
@@ -221,7 +355,8 @@ app.post('/api/sources/import-selected', async (req, res) => {
         code,
         type,
         created: Date.now(),
-        from: 'github'
+        from: 'github',
+        available: null
       };
       db.data.sources.push(source);
       imported.push(source);
@@ -302,19 +437,28 @@ app.get('/sub/:id', async (req,res) => {
   }));
 
   const baseLives = (db.data.lives||[]).map(l=>({name:l.name, type:l.type||0, url:l.url, playerType:1}));
+  // 加入小七直播
+  const xiaoqi = (db.data.xiaoqiLives||[]).map(l => ({
+    name: l.name,
+    type: 0,
+    url: `${req.protocol}://${req.get('host')}/xiaoqi-live/${encodeURIComponent(l.group)}.m3u`,
+    playerType: 1
+  }));
+  const allLives = [...baseLives, ...xiaoqi];
+
   const userParses = (db.data.parses||[]).map(p=>({name:p.name, type:Number(p.type)||0, url:p.url}));
   const baseParses = [...userParses, ...BUILTIN_PARSES];
 
   let config = {
     sites: baseSites,
-    lives: baseLives,
+    lives: allLives,
     parses: baseParses,
     spider: '',
     wallpaper: 'https://picsum.photos/1920/1080',
     flags: [],
     doh: [],
     rules: [],
-    warningText: `欢迎使用xiaoqibox 生成的 ${format.toUpperCase()} 接口（已内置解析与依赖）`,
+    warningText: `欢迎使用xiaoqibox 生成的 ${format.toUpperCase()} 接口（已内置解析与小七直播）`,
     netdiskMode: mode,
     note: mode==='share' ? '共享主人网盘配置' : '请使用本地网盘配置',
     ok: { version: '1.0', generated_by: 'XiaoQiBox', format }
@@ -357,11 +501,15 @@ app.all('/proxy/netdisk/:id/*', async (req,res) => {
 });
 
 initDB().then(() => {
+  // 启动时尝试爬取一次
+  crawlXiaoqiLives().catch(()=>{});
+  scheduleDailyUpdate();
   app.listen(PORT, '0.0.0.0', () => {
     console.log('========================================');
     console.log('欢迎使用xiaoqibox');
     console.log(`面板地址: http://0.0.0.0:${PORT}`);
-    console.log('已内置影视常用 Python/Node 依赖，支持自行添加');
+    console.log('已内置小七直播源，每天18:00自动更新');
+    console.log('支持爬虫源可用性检测');
     console.log('========================================');
   });
 });

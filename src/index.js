@@ -37,61 +37,85 @@ function genToken() {
   return crypto.randomBytes(8).toString('hex');
 }
 
+// 多源聚合的小七直播（优先央视/卫视/影视）
 async function crawlXiaoqiLives() {
   try {
-    console.log('[XiaoQi Live] 开始爬取直播源...');
-    const urls = [
+    console.log('[XiaoQi Live] 开始多源聚合爬取...');
+    const sources = [
       'https://raw.githubusercontent.com/akiralereal/iptv/main/IPTV.m3u',
-      'https://raw.githubusercontent.com/akiralereal/iptv/main/IPTV-overseas.m3u'
+      'https://raw.githubusercontent.com/akiralereal/iptv/main/IPTV-overseas.m3u',
+      'https://raw.githubusercontent.com/iptv-org/iptv/master/streams/cn_cctv.m3u',
+      'https://raw.githubusercontent.com/iptv-org/iptv/master/streams/cn.m3u',
+      'https://raw.githubusercontent.com/best-fan/iptv-sources/main/cn_cctv.m3u8',
+      'https://raw.githubusercontent.com/best-fan/iptv-sources/main/cn_province.m3u8'
     ];
+
     let allChannels = [];
-    for (const url of urls) {
+    const seen = new Set();
+
+    for (const url of sources) {
       try {
-        const r = await axios.get(url, { timeout: 20000 });
-        const text = r.data;
-        const lines = text.split('\n');
+        const r = await axios.get(url, { timeout: 18000, headers: { 'User-Agent': 'XiaoQiBox' } });
+        const text = typeof r.data === 'string' ? r.data : '';
+        const lines = text.split(/\r?\n/);
         let current = null;
         for (const line of lines) {
           if (line.startsWith('#EXTINF:')) {
             const nameMatch = line.match(/,(.+)$/);
-            const groupMatch = line.match(/group-title="([^"]+)"/);
+            const groupMatch = line.match(/group-title="([^"]+)"/i) || line.match(/tvg-name="([^"]+)"/i);
             current = {
               name: nameMatch ? nameMatch[1].trim() : 'Unknown',
-              group: groupMatch ? groupMatch[1] : '其他'
+              group: groupMatch ? groupMatch[1] : ''
             };
           } else if (line.trim() && !line.startsWith('#') && current) {
-            current.url = line.trim();
-            allChannels.push(current);
+            const chUrl = line.trim();
+            const key = current.name + '|' + chUrl;
+            if (!seen.has(key) && chUrl.startsWith('http')) {
+              seen.add(key);
+              allChannels.push({ ...current, url: chUrl });
+            }
             current = null;
           }
         }
-      } catch (e) { console.log('Crawl fail:', url, e.message); }
+        console.log(`[XiaoQi Live] 成功解析 ${url} → 累计 ${allChannels.length} 频道`);
+      } catch (e) {
+        console.log('[XiaoQi Live] 源失败:', url, e.message);
+      }
     }
 
     const groups = {
-      '央视': [], '卫视': [], '影视特色': [], '海外': [],
-      '港澳台': [], '地方台': [], '体育': [], '其他': []
+      '央视': [],
+      '卫视': [],
+      '影视特色': [],
+      '海外': [],
+      '港澳台': [],
+      '地方台': [],
+      '体育': [],
+      '其他': []
     };
+
     for (const ch of allChannels) {
-      const n = (ch.name + ch.group).toLowerCase();
-      if (n.includes('央视') || n.includes('cctv') || n.includes('cgtn')) groups['央视'].push(ch);
+      const n = (ch.name + ' ' + (ch.group || '')).toLowerCase();
+      if (n.includes('央视') || n.includes('cctv') || n.includes('cgtn') || n.includes('cctv-')) groups['央视'].push(ch);
       else if (n.includes('卫视')) groups['卫视'].push(ch);
-      else if (n.includes('影视') || n.includes('电影') || n.includes('综艺') || n.includes('movie')) groups['影视特色'].push(ch);
-      else if (n.includes('海外') || n.includes('overseas') || n.includes('international') || n.includes('国际')) groups['海外'].push(ch);
-      else if (n.includes('港') || n.includes('澳') || n.includes('台') || n.includes('hongkong') || n.includes('taiwan')) groups['港澳台'].push(ch);
-      else if (n.includes('体育') || n.includes('sport') || n.includes('nba')) groups['体育'].push(ch);
-      else if (n.includes('省') || n.includes('市') || n.includes('地方')) groups['地方台'].push(ch);
+      else if (n.includes('影视') || n.includes('电影') || n.includes('综艺') || n.includes('movie') || n.includes('剧场') || n.includes('少儿') || n.includes('动漫')) groups['影视特色'].push(ch);
+      else if (n.includes('海外') || n.includes('overseas') || n.includes('international') || n.includes('国际') || n.includes('bbc') || n.includes('cnn') || n.includes('nhk')) groups['海外'].push(ch);
+      else if (n.includes('港') || n.includes('澳') || n.includes('台') || n.includes('hongkong') || n.includes('taiwan') || n.includes('tvbs') || n.includes('凤凰')) groups['港澳台'].push(ch);
+      else if (n.includes('体育') || n.includes('sport') || n.includes('nba') || n.includes('足球') || n.includes('篮球')) groups['体育'].push(ch);
+      else if (n.includes('省') || n.includes('市') || n.includes('地方') || n.includes('卫视') === false && (n.includes('北京') || n.includes('上海') || n.includes('广东') || n.includes('浙江'))) groups['地方台'].push(ch);
       else groups['其他'].push(ch);
     }
 
     const result = [];
     for (const [group, chs] of Object.entries(groups)) {
       if (chs.length) {
+        // 优先保留更多频道，但控制单组不过大
+        const limited = chs.slice(0, group === '央视' || group === '卫视' ? 200 : 120);
         result.push({
           id: 'xiaoqi-' + group,
           name: `小七直播 - ${group}`,
           type: 0,
-          channels: chs.slice(0, 150),
+          channels: limited,
           group,
           updated: Date.now(),
           count: chs.length
@@ -102,7 +126,7 @@ async function crawlXiaoqiLives() {
     await db.read();
     db.data.xiaoqiLives = result;
     await db.write();
-    console.log(`[XiaoQi Live] 爬取完成，分组 ${result.length} 组，总频道 ${allChannels.length}`);
+    console.log(`[XiaoQi Live] 多源聚合完成，分组 ${result.length} 组，总有效频道 ${allChannels.length}`);
     return result;
   } catch (e) {
     console.error('[XiaoQi Live] 爬取失败:', e.message);
@@ -155,7 +179,6 @@ app.get('/', (req, res) => res.sendFile(path.join(__dirname, '../public/index.ht
 app.get('/api/data', async (req, res) => { await db.read(); res.json(db.data); });
 app.post('/api/settings/password', async (req, res) => { await db.read(); db.data.settings.password = req.body.password || ''; await db.write(); res.json({ok:true}); });
 
-// 爬虫检测并持久化结果
 app.post('/api/sources/test', async (req, res) => {
   const { id } = req.body;
   await db.read();
@@ -436,7 +459,6 @@ app.get('/sub/:id', async (req,res) => {
   const sub = db.data.subscriptions.find(s=>s.id===req.params.id);
   if (!sub) return res.status(404).send('not found');
 
-  // Token 校验
   const reqToken = req.query.token || req.headers['x-token'] || '';
   if (sub.token && reqToken !== sub.token) {
     return res.status(403).json({ error: 'Token 无效或缺少' });
@@ -548,7 +570,7 @@ initDB().then(() => {
     console.log('========================================');
     console.log('欢迎使用xiaoqibox');
     console.log(`面板地址: http://0.0.0.0:${PORT}`);
-    console.log('已支持订阅 Token、爬虫检测持久化、小七直播每日18:00更新');
+    console.log('小七直播已支持多源聚合（每天18:00更新）');
     console.log('========================================');
   });
 });

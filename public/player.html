@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>XiaoQiBox - 播放</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0d1117; color: #e6edf3; min-height: 100vh; }
+    .topbar { position: sticky; top: 0; background: rgba(13,17,23,0.95); backdrop-filter: blur(8px); padding: 12px 16px; display: flex; align-items: center; gap: 12px; z-index: 10; border-bottom: 1px solid #30363d; }
+    .logo { font-weight: 700; font-size: 1.2rem; color: #58a6ff; white-space: nowrap; }
+    .search-box { flex: 1; display: flex; gap: 8px; }
+    .search-box input { flex: 1; padding: 10px 14px; border-radius: 8px; border: 1px solid #30363d; background: #161b22; color: white; font-size: 1rem; }
+    .search-box button { padding: 10px 18px; background: #238636; color: white; border: none; border-radius: 8px; cursor: pointer; font-weight: 500; }
+    .admin-link { color: #8b949e; text-decoration: none; font-size: 0.9rem; padding: 6px 10px; border-radius: 6px; }
+    .admin-link:hover { background: #21262d; color: white; }
+    .container { padding: 16px; max-width: 1400px; margin: 0 auto; }
+    .section-title { margin: 16px 0 12px; font-size: 1.1rem; color: #c9d1d9; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
+    .card { background: #161b22; border-radius: 10px; overflow: hidden; cursor: pointer; transition: transform 0.15s; border: 1px solid #30363d; }
+    .card:hover { transform: translateY(-2px); border-color: #58a6ff; }
+    .card .poster { width: 100%; aspect-ratio: 2/3; background: linear-gradient(135deg, #1f6feb, #238636); display: flex; align-items: center; justify-content: center; font-size: 2.5rem; color: white; }
+    .card .info { padding: 8px 10px; }
+    .card .name { font-size: 0.9rem; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .card .remarks { font-size: 0.75rem; color: #8b949e; margin-top: 2px; }
+    .empty { text-align: center; padding: 60px 20px; color: #8b949e; }
+    .modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.85); z-index: 100; align-items: center; justify-content: center; padding: 16px; }
+    .modal.active { display: flex; }
+    .modal-content { background: #161b22; border-radius: 12px; max-width: 600px; width: 100%; padding: 20px; max-height: 90vh; overflow-y: auto; }
+    .modal h3 { margin-bottom: 12px; }
+    .play-btn { display: inline-block; margin-top: 12px; padding: 10px 20px; background: #1f6feb; color: white; border-radius: 8px; text-decoration: none; }
+    .close { float: right; cursor: pointer; font-size: 1.4rem; color: #8b949e; }
+    @media (max-width: 600px) {
+      .topbar { flex-wrap: wrap; }
+      .logo { font-size: 1rem; }
+      .grid { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
+      .search-box button { padding: 10px 12px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="logo">XiaoQiBox</div>
+    <div class="search-box">
+      <input id="kw" placeholder="搜索影视..." onkeydown="if(event.key==='Enter')doSearch()">
+      <button onclick="doSearch()">搜索</button>
+    </div>
+    <a class="admin-link" id="adminLink" href="/admin">管理</a>
+  </div>
+
+  <div class="container">
+    <div id="homeSection">
+      <div class="section-title">推荐 / 首页源</div>
+      <div id="homeGrid" class="grid"></div>
+    </div>
+    <div id="resultSection" style="display:none;">
+      <div class="section-title">搜索结果</div>
+      <div id="resultGrid" class="grid"></div>
+    </div>
+    <div id="empty" class="empty" style="display:none;">暂无结果，请先在管理端添加爬虫源</div>
+  </div>
+
+  <div class="modal" id="modal">
+    <div class="modal-content">
+      <span class="close" onclick="closeModal()">&times;</span>
+      <h3 id="modalTitle"></h3>
+      <p id="modalRemarks" style="color:#8b949e;margin-bottom:12px;"></p>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <script>
+    let adminSuffix = 'admin';
+    async function loadConfig() {
+      try {
+        const r = await fetch('/api/public/config');
+        const j = await r.json();
+        adminSuffix = j.adminSuffix || 'admin';
+        document.getElementById('adminLink').href = '/' + adminSuffix;
+      } catch(e) {}
+    }
+    loadConfig();
+
+    function renderCards(list, targetId) {
+      const el = document.getElementById(targetId);
+      if (!list || !list.length) { el.innerHTML = ''; return; }
+      el.innerHTML = list.map(item => `
+        <div class="card" onclick="showDetail('${escapeHtml(item.vod_name||item.name||'未知')}', '${escapeHtml(item.vod_remarks||item.remarks||'')}', '${escapeHtml(item.vod_id||item.id||'')}')">
+          <div class="poster">${(item.vod_name||item.name||'?')[0]}</div>
+          <div class="info">
+            <div class="name">${escapeHtml(item.vod_name||item.name||'未知')}</div>
+            <div class="remarks">${escapeHtml(item.vod_remarks||item.remarks||'')}</div>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function escapeHtml(s) { return String(s||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+    async function loadHome() {
+      try {
+        const r = await fetch('/api/public/home');
+        const j = await r.json();
+        const list = j.list || j.list || [];
+        renderCards(list, 'homeGrid');
+        document.getElementById('empty').style.display = list.length ? 'none' : 'block';
+      } catch(e) {
+        document.getElementById('empty').style.display = 'block';
+      }
+    }
+
+    async function doSearch() {
+      const kw = document.getElementById('kw').value.trim();
+      if (!kw) { document.getElementById('resultSection').style.display='none'; loadHome(); return; }
+      document.getElementById('homeSection').style.display='none';
+      document.getElementById('resultSection').style.display='block';
+      document.getElementById('resultGrid').innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:40px;color:#8b949e;">搜索中...</div>';
+      try {
+        const r = await fetch('/api/public/search?wd=' + encodeURIComponent(kw));
+        const j = await r.json();
+        const list = j.list || [];
+        renderCards(list, 'resultGrid');
+        if (!list.length) document.getElementById('resultGrid').innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:40px;color:#8b949e;">无结果</div>';
+      } catch(e) {
+        document.getElementById('resultGrid').innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:40px;color:#f85149;">搜索失败</div>';
+      }
+    }
+
+    function showDetail(name, remarks, id) {
+      document.getElementById('modalTitle').textContent = name;
+      document.getElementById('modalRemarks').textContent = remarks;
+      document.getElementById('modalBody').innerHTML = `
+        <p>ID: ${id}</p>
+        <p style="margin-top:8px;color:#8b949e;">播放功能依赖爬虫源返回的 play 地址。可在管理端测试搜索后查看完整返回。</p>
+        <a class="play-btn" href="#" onclick="alert('请在管理端配置有效爬虫源后，搜索并获取播放地址');return false;">尝试播放</a>
+      `;
+      document.getElementById('modal').classList.add('active');
+    }
+    function closeModal() { document.getElementById('modal').classList.remove('active'); }
+    document.getElementById('modal').onclick = e => { if (e.target.id==='modal') closeModal(); };
+
+    loadHome();
+  </script>
+</body>
+</html>

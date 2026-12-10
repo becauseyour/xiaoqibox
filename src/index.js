@@ -18,6 +18,17 @@ const db = new Low(adapter, {
   sources: [], netdisks: [], subscriptions: [], parses: [], lives: [], settings: { password: '' }, logs: []
 });
 
+// 内置常用解析规则（用户不添加也能用）
+const BUILTIN_PARSES = [
+  { name: 'Json聚合', type: 3, url: 'Demo' },
+  { name: 'Web聚合', type: 3, url: 'Web' },
+  { name: '虾米解析', type: 0, url: 'https://jx.xmflv.com/?url=' },
+  { name: '虾米备用', type: 0, url: 'https://jx.xmflv.cc/?url=' },
+  { name: '777解析', type: 0, url: 'https://jx.777jiexi.com/player/?url=' },
+  { name: 'bozrc解析', type: 0, url: 'https://jx.bozrc.com:4433/player/?url=' },
+  { name: '超级解析', type: 1, url: 'http://www.playm3u8.cn/jiexi.php?url=' }
+];
+
 async function initDB() { await db.read(); await db.write(); }
 
 function logAccess(type, detail) {
@@ -240,7 +251,10 @@ app.get('/sub/:id', async (req,res) => {
   }));
 
   const baseLives = (db.data.lives||[]).map(l=>({name:l.name, type:l.type||0, url:l.url, playerType:1}));
-  const baseParses = (db.data.parses||[]).map(p=>({name:p.name, type:p.type||0, url:p.url}));
+
+  // 合并用户自定义解析 + 内置解析
+  const userParses = (db.data.parses||[]).map(p=>({name:p.name, type:Number(p.type)||0, url:p.url}));
+  const baseParses = [...userParses, ...BUILTIN_PARSES];
 
   let config;
   if (format === 'cat') {
@@ -253,7 +267,7 @@ app.get('/sub/:id', async (req,res) => {
       flags: [],
       doh: [],
       rules: [],
-      warningText: '欢迎使用xiaoqibox 生成的猫源接口',
+      warningText: '欢迎使用xiaoqibox 生成的猫源接口（已内置解析规则）',
       netdiskMode: mode,
       note: mode==='share' ? '共享主人网盘配置' : '请使用本地网盘配置',
       ok: { version: '1.0', generated_by: 'XiaoQiBox', format: 'cat' }
@@ -268,7 +282,7 @@ app.get('/sub/:id', async (req,res) => {
       flags: [],
       doh: [],
       rules: [],
-      warningText: `欢迎使用xiaoqibox 生成的 ${format.toUpperCase()} 接口`,
+      warningText: `欢迎使用xiaoqibox 生成的 ${format.toUpperCase()} 接口（已内置解析规则）`,
       netdiskMode: mode,
       note: mode==='share' ? '此订阅使用面板主人的网盘配置（通过安全代理）' : '此订阅请使用客户端本地网盘配置',
       ok: { version: '1.0', generated_by: 'XiaoQiBox', format }
@@ -316,7 +330,7 @@ initDB().then(() => {
     console.log('========================================');
     console.log('欢迎使用xiaoqibox');
     console.log(`面板地址: http://0.0.0.0:${PORT}`);
-    console.log('支持多格式订阅（TVBox/OK/影视仓/猫源）与本地文件导入');
+    console.log('已内置常用解析规则，不添加也可正常使用');
     console.log('========================================');
   });
 });

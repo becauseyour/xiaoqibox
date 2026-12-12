@@ -29,16 +29,49 @@ API = (sys.argv[1] if len(sys.argv) > 1 else 'http://127.0.0.1:7812').rstrip('/'
 ASSETS = sys.argv[2] if len(sys.argv) > 2 else '/app/static/assets'
 CACHE = sys.argv[3] if len(sys.argv) > 3 else '/app/data/xq-live'
 # 播放列表基址：客户端（OK影视/TiviMate 等）要用「它自己能访问到的地址」去拉列表。
-#   - 默认回环：后端自己拉没问题，但手机/电视上的客户端会把 127.0.0.1 当成它自己，拉不到
+#   - 不配置时自动探测公网 IP（绝大多数场景零配置即可让外部 App 拉到）
 #   - XQ_PUBLIC_BASE：单条基址；填域名则内外网通用（最省心）
 #   - XQ_NET_BASES：多条基址（逗号分隔），一次生成「内网 + 公网」两条源，设备各选各的
-#     例：XQ_NET_BASES=内网,http://192.168.1.100:7812,http://139.224.57.86:7812
+#     例：XQ_NET_BASES=内网=http://192.168.1.100:7812,公网=http://1.2.3.4:7812
+#   - XQ_PUBLIC_PORT：端口被 NAT 映射成别的值时用（默认取监听端口）
 _PUBLIC_BASE = (os.environ.get('XQ_PUBLIC_BASE') or '').strip().rstrip('/')
 _NET_BASES = (os.environ.get('XQ_NET_BASES') or '').strip()
 PUBLIC_BASE = _PUBLIC_BASE or API
 
-# 解析出要生成的所有基址：[(名字后缀, 基址)]；只有一条时用原名「小七直播」
+# 监听端口：从 API 里取（如 http://127.0.0.1:7812 -> 7812）
+try:
+    _LISTEN_PORT = str(urllib.parse.urlparse(API).port or 7812)
+except Exception:
+    _LISTEN_PORT = '7812'
+PUBLIC_PORT = (os.environ.get('XQ_PUBLIC_PORT') or '').strip() or _LISTEN_PORT
+
+# 公网 IP 探测服务（按顺序尝试，任一成功即用）：只取出口 IP，不传任何隐私数据
+_IP_PROBES = [
+    'https://api.ipify.org',
+    'https://ipv4.icanhazip.com',
+    'https://ifconfig.me/ip',
+    'https://api.ip.sb/ip',
+]
+
+
+def detect_public_ip(timeout=4):
+    """探测本机出口公网 IPv4。失败返回空串。"""
+    for u in _IP_PROBES:
+        try:
+            req = urllib.request.Request(u, headers={'User-Agent': 'curl/8.0'})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                ip = r.read(64).decode('utf-8', 'replace').strip()
+            ip = ip.split()[0] if ip else ''
+            if re.match(r'^\d{1,3}(\.\d{1,3}){3}$', ip) and not _PRIVATE_IP_RE.match(ip):
+                return ip
+        except Exception:
+            continue
+    return ''
+
+
 def _parse_bases():
+    """解析出要生成的所有基址：[(名字后缀, 基址)]。
+    返回 None 表示用户没配置，需要走自动探测。"""
     out = []
     if _NET_BASES:
         for seg in _NET_BASES.split(','):
@@ -53,7 +86,7 @@ def _parse_bases():
     elif _PUBLIC_BASE:
         out.append(('', _PUBLIC_BASE))
     else:
-        out.append(('', API))
+        return None
     # 去重，保持顺序
     seen, uniq = set(), []
     for label, base in out:
@@ -63,7 +96,32 @@ def _parse_bases():
     return uniq
 
 
-NET_BASES = _parse_bases()
+_BASES_CACHE = None
+
+
+def get_bases():
+    """惰性确定基址列表。未配置时自动探测公网 IP，探测失败才回退回环。"""
+    global _BASES_CACHE
+    if _BASES_CACHE is not None:
+        return _BASES_CACHE
+    parsed = _parse_bases()
+    if parsed is None:
+        ip = detect_public_ip()
+        if ip:
+            base = 'http://%s:%s' % (ip, PUBLIC_PORT)
+            log('未配置基址，已自动探测公网 IP：%s' % ip)
+            _BASES_CACHE = [('', base)]
+        else:
+            log('未配置基址且公网 IP 探测失败，暂用回环地址。'
+                '若 OK影视 等外部客户端拉不到列表，请用 -e XQ_PUBLIC_BASE=http://你的公网IP:%s 指定。' % PUBLIC_PORT)
+            _BASES_CACHE = [('', API)]
+    else:
+        _BASES_CACHE = parsed
+    return _BASES_CACHE
+
+
+# 兼容旧引用：首次访问时才真正解析/探测
+NET_BASES = None
 
 # 鉴权 token：优先用 XQ_API_TOKEN；否则若提供 XQ_LIVE_PASSWORD，启动时自动登录换取
 AUTH_TOKEN = os.environ.get('XQ_API_TOKEN', '').strip()
@@ -296,6 +354,14 @@ def save_speedtest(latency):
 # 内网 / 保留地址 / 电信 IPTV 内网段（公网不可达，直接判失败，避免误判为"快"）
 # 注：只匹配明确私有/保留段 + 电信 IPTV 专网段(39.13x/39.14x)，其余靠真实测速判定，
 #     避免误伤公网可用的 39.x / 107.x 正常线路。
+# 纯 IP 的内网/保留判断（用于公网 IP 探测结果的合理性校验，不带 scheme）
+_PRIVATE_IP_RE = re.compile(
+    r'^(?:'
+    r'10\.|127\.|0\.|192\.168\.|169\.254\.'
+    r'|172\.(?:1[6-9]|2\d|3[01])\.'
+    r'|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.'   # 运营商级 NAT (CGNAT) 100.64/10
+    r')')
+
 _PRIVATE_RE = re.compile(
     r'^https?://(?:'
     r'10\.|127\.|192\.168\.|169\.254\.|0\.0\.0\.0'          # 私有/回环/链路本地
@@ -535,7 +601,7 @@ def _is_omnibox_builtin(name):
 
 def sync_iptv(content, total):
     """把「小七直播」写入 IPTV 表：存在则更新、不存在则新建。
-    配置了 XQ_NET_BASES 时按基址各写一条（内网/公网各一），否则只写一条。
+    配置了多条基址时按基址各写一条（内网/公网各一），否则只写一条。
     默认清理 OmniBox 原生自带直播源，避免电视/OK影视里出现多余条目。"""
     items = list_iptv()
     if items is None:
@@ -544,10 +610,14 @@ def sync_iptv(content, total):
 
     # 本次要维护的源名集合（多基址时形如「小七直播(内网)」）
     targets = []
-    for label, base in NET_BASES:
+    for label, base in get_bases():
         nm = '%s(%s)' % (SOURCE_NAME, label) if label else SOURCE_NAME
         targets.append((nm, base))
     target_names = {nm for nm, _ in targets}
+
+    # 判断某个名字是否本项目写的（含多基址后缀、旧版分组记录）
+    def _is_ours(nm):
+        return nm == SOURCE_NAME or nm.startswith(SOURCE_NAME + '(') or nm.startswith(SOURCE_NAME + '-')
 
     # 默认清理 OmniBox 原生直播源（如「Omnibox直播」）：它们不是我们的源，
     # 留着会和「小七直播」并列显示。可用 XQ_LIVE_DROP_OMNIBOX=0 关闭此行为。
@@ -577,8 +647,11 @@ def sync_iptv(content, total):
                     log('移除失败 %s: %s' % (nm, e))
         log('[严格模式] 已清理 %d 个其它 IPTV 源。' % removed)
     else:
+        # 只统计「真正属于用户」的源：排除本项目的历史条目（它们随后会被清理）
         others = [x.get('name') for x in items
-                  if (x.get('name') or '') not in target_names and not _is_omnibox_builtin(x.get('name'))]
+                  if (x.get('name') or '') not in target_names
+                  and not _is_omnibox_builtin(x.get('name'))
+                  and not _is_ours(x.get('name') or '')]
         if others:
             log('保留 %d 个用户手动添加的直播源: %s' % (len(others), ', '.join(others)))
 
@@ -591,16 +664,21 @@ def sync_iptv(content, total):
         except Exception as e:
             log('清理旧版分组失败 %s: %s' % (x.get('name'), e))
 
-    # 升级兼容：从「单基址无后缀」切到「多基址带后缀」时，旧的无后缀那条要清掉，
-    # 否则会和新生成的两条并存，变成三条。只清理确实被本次 target 取代的那些。
+    # 升级兼容：把「本项目之前写过、但本次不再需要」的条目清掉，避免越叠越多。
+    # 覆盖两个方向：
+    #   单基址(无后缀) -> 多基址(带后缀)：旧的无后缀要删
+    #   多基址(带后缀) -> 单基址/自动探测：旧的「小七直播(内网)」等要删
+    # 旧版分组记录（小七直播-XX）已在上面单独删除，这里跳过以免重复请求。
     for x in items:
         nm = x.get('name') or ''
-        if nm == SOURCE_NAME and SOURCE_NAME not in target_names:
+        if nm.startswith(SOURCE_NAME + '-'):
+            continue
+        if _is_ours(nm) and nm not in target_names:
             try:
                 api('DELETE', '/api/iptv', {'ids': [x.get('id')]})
-                log('已清理旧的无后缀「%s」（已改为多基址版本）' % nm)
+                log('已清理不再使用的旧源: %s' % nm)
             except Exception as e:
-                log('清理旧的无后缀源失败 %s: %s' % (nm, e))
+                log('清理旧源失败 %s: %s' % (nm, e))
 
     # 按基址逐条写入/更新
     for nm, base in targets:
@@ -656,10 +734,11 @@ def refine_speedtest():
 def check_bases():
     """启动自检：逐个请求每个基址的列表地址，把结果写进日志。
     这样部署后直接从日志就能看出「哪个地址客户端能拉、哪个拉不到」，不用猜。"""
-    if not NET_BASES:
+    bases = get_bases()
+    if not bases:
         return
     log('播放列表基址自检（客户端要用下面「可用」的那条地址订阅）：')
-    for label, base in NET_BASES:
+    for label, base in bases:
         url = m3u_url(M3U_FILENAME, base)
         tag = label or '默认'
         try:

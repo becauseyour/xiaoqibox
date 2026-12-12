@@ -28,12 +28,14 @@ PUBLIC_BASE = (os.environ.get('XQ_PUBLIC_BASE') or API).rstrip('/')
 # 多源聚合：akiralereal(每日自动更新) + 主源频道全(1300+) + 海外/港澳台/特色兜底
 SOURCES = [
     'https://raw.githubusercontent.com/akiralereal/iptv/main/IPTV.m3u',
-    'https://raw.githubusercontent.com/akiralereal/iptv/main/IPTV.m3u',
     'https://raw.githubusercontent.com/akiralereal/iptv/main/IPTV-overseas.m3u',
     'https://raw.githubusercontent.com/zbefine/iptv/main/iptv.m3u',
     'https://raw.githubusercontent.com/Kimentanm/aptv/master/m3u/iptv.m3u',
     'https://testingcf.jsdelivr.net/gh/YueChan/Live@main/IPTV.m3u',
 ]
+
+# 单组频道上限：设大一些，避免地方组（上千频道）被截断丢台
+MAX_PER_GROUP = 2000
 
 GROUPS = ['央视', '卫视', '地方', '港澳台', '体育', '影视特色', '海外', '其他']
 PROVINCES = ('北京|上海|天津|重庆|河北|山西|辽宁|吉林|黑龙江|江苏|浙江|安徽|福建|'
@@ -103,15 +105,21 @@ def m3u_url(fname):
 
 
 def list_iptv(page_size=500):
+    """返回 IPTV 列表；读取失败返回 None（区别于「成功但为空」的 []）。
+
+    首次部署时 IPTV 本就是空的（[]），必须继续写库；只有真正读不到（如已设
+    密码且未给 token 的 401）才返回 None 让上层跳过 DB 同步。
+    """
     try:
         r = api('GET', '/api/iptv?page=1&pageSize=%d' % page_size)
         if not r.get('success'):
-            return []
+            log('读取 IPTV 列表返回失败: %s' % r.get('message'))
+            return None
         return ((r.get('data') or {}).get('list') or [])
     except Exception as e:
         # 设密码且未给 token 时会 401；不影响直播（M3U 文件已覆盖更新）
         log('读取 IPTV 列表失败（可能已设密码且未提供 XQ_API_TOKEN）: %s' % e)
-        return []
+        return None
 
 
 # ---------- 缓存层 ----------
@@ -185,7 +193,7 @@ def group_channels(channels):
 
 def build_m3u(group, chs):
     m3u = ['#EXTM3U']
-    for c in chs[:300]:
+    for c in chs[:MAX_PER_GROUP]:
         safe = c['name'].replace('"', '')
         m3u.append('#EXTINF:-1 group-title="%s",%s' % (group, safe))
         m3u.append(c['url'])
@@ -208,7 +216,7 @@ def write_m3u_files(groups):
             with open(tmp, 'w', encoding='utf-8') as f:
                 f.write(content)
             os.replace(tmp, os.path.join(d, fname))
-        result[g] = (fname, content, len(chs[:300]))
+        result[g] = (fname, content, len(chs[:MAX_PER_GROUP]))
     return result
 
 
@@ -221,9 +229,10 @@ def iptv_payload(name, url, content, base=None):
 def sync_iptv(files):
     """覆盖式同步：只管理小七分组（PUT/POST）；默认保留用户手动添加的其它源。"""
     items = list_iptv()
-    # 列表读不到（如已设密码未提供 token）：跳过 DB 同步。
-    # 直播源本身已由 write_m3u_files 覆盖 assets 文件完成更新，服务不受影响。
-    if not items:
+    # 仅当「真的读不到」才跳过 DB 同步（如已设密码未提供 token 的 401）。
+    # 首次部署时空列表 [] 是正常情况，必须继续把小七分组写进去。
+    # 直播源本身也已由 write_m3u_files 覆盖 assets 文件，服务不受影响。
+    if items is None:
         log('无法读取 IPTV 列表，跳过数据库同步；直播源已通过 M3U 文件更新。')
         return
     by_name = {(x.get('name') or ''): x for x in items}
@@ -270,7 +279,7 @@ def sync_iptv(files):
 
     # 3) 设「央视」为默认分组
     try:
-        fresh = list_iptv()
+        fresh = list_iptv() or []
         cctv = next((x for x in fresh if (x.get('name') or '') == '小七直播-央视'), None)
         if cctv and not cctv.get('isDefault', cctv.get('is_default', 0)):
             api('POST', '/api/iptv/%s/default' % cctv.get('id'))

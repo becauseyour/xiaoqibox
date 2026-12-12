@@ -63,14 +63,16 @@
       </div>
       <textarea id="srcCode" placeholder="爬虫代码（可直接粘贴，或下方导入本地文件）" rows="6"></textarea>
       <div style="margin:8px 0;">
-        <input type="file" id="localFile" accept=".js,.py,.txt" style="width:auto;">
-        <button class="primary" onclick="importLocal()">导入本地文件</button>
+        <input type="file" id="localFile" accept=".js,.py,.txt" multiple style="width:auto;">
+        <button class="primary" onclick="importLocal()">批量导入本地文件</button>
+        <span style="opacity:0.7;font-size:0.85rem;">可按住 Ctrl/Shift 多选，.js 与 .py 会按后缀自动识别</span>
       </div>
       <button class="primary" onclick="addSource()">手动添加源</button>
       <hr style="margin:16px 0; border-color:#444;">
-      <h4>GitHub 导入（支持选择文件夹）</h4>
+      <h4>GitHub 导入（支持选择文件夹 + 一键递归）</h4>
       <input id="ghUrl" placeholder="https://github.com/Silent1566/OmniBox-Spider">
       <button class="primary" onclick="listGithub()">列出仓库</button>
+      <button class="primary" onclick="importAllJsPy()">一键导入全部 JS/PY</button>
       <div id="folderNav" style="margin:8px 0;"></div>
       <div id="folderList" class="folder-list" style="display:none;"></div>
       <button class="primary" id="importBtn" style="display:none;" onclick="importSelected()">导入选中</button>
@@ -204,6 +206,11 @@
       <input id="reverseProxy" placeholder="例如 https://your-proxy.com">
       <button class="primary" onclick="setReverseProxy()">保存反代</button>
       <p id="proxyStatus"></p>
+      <hr style="margin:16px 0; border-color:#444;">
+      <h4>GitHub Token（可选）</h4>
+      <p style="opacity:0.8; font-size:0.9rem;">遇到 403 限流或需要导入私有仓库时填写。仅需 public_repo 权限。</p>
+      <input id="githubToken" type="password" placeholder="ghp_...">
+      <button class="primary" onclick="saveGithubToken()">保存 Token</button>
 
       <hr style="margin:16px 0; border-color:#444;">
       <h4>容器日志清理</h4>
@@ -364,13 +371,22 @@
     }
 
     async function importLocal() {
-      const file = document.getElementById('localFile').files[0];
-      if (!file) return alert('请选择 .js 或 .py 文件');
-      const code = await file.text();
-      const name = document.getElementById('srcName').value || file.name.replace(/\.(js|py|txt)$/, '');
-      const type = file.name.endsWith('.py') ? 'py' : 'js';
-      await fetch('/api/sources/import-local', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name, code, type})});
-      document.getElementById('localFile').value = '';
+      const input = document.getElementById('localFile');
+      const files = Array.from(input.files || []);
+      if (!files.length) return alert('请选择 .js 或 .py 文件（可多选）');
+      const typedName = document.getElementById('srcName').value.trim();
+      const payload = [];
+      for (const file of files) {
+        payload.push({
+          name: (files.length === 1 && typedName) ? typedName : file.name.replace(/\.(js|py|txt)$/i, ''),
+          code: await file.text(),
+          type: /\.py$/i.test(file.name) ? 'py' : 'js'
+        });
+      }
+      const r = await fetch('/api/sources/import-local-batch', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({files: payload})});
+      const j = await r.json();
+      alert(j.error || `批量导入完成：成功 ${j.count||0} 个${j.errors?.length ? '，失败 ' + j.errors.length + ' 个：' + j.errors.slice(0,3).join(' | ') : ''}`);
+      input.value = '';
       load();
     }
 
@@ -452,13 +468,35 @@
     async function importSelected() {
       const files = githubItems.filter(it => selectedPaths.has(it.path) && it.download_url);
       if (!files.length) return alert('请选择要导入的 .js 或 .py 文件');
-      const r = await fetch('/api/sources/import-selected', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({files})});
+      const r = await fetch('/api/sources/import-selected', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({
+        files,
+        owner: currentOwner,
+        repo: currentRepo,
+        url: document.getElementById('ghUrl').value.trim()
+      })});
       const j = await r.json();
-      alert(j.error || `成功导入 ${j.count||0} 个爬虫`);
+      alert(j.error || `成功导入 ${j.count||0} 个爬虫${j.errors?.length ? '，失败 ' + j.errors.length + ' 个：' + j.errors.slice(0,3).join(' | ') : ''}`);
       document.getElementById('folderList').style.display = 'none';
       document.getElementById('importBtn').style.display = 'none';
       document.getElementById('folderNav').innerHTML = '';
       load();
+    }
+
+    async function importAllJsPy() {
+      const url = document.getElementById('ghUrl').value.trim();
+      if (!url) return alert('请填写仓库地址');
+      if (!confirm('将递归导入仓库内全部 .js / .py 文件（最多 100 个），继续？')) return;
+      const r = await fetch('/api/sources/import-github-all', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url})});
+      const j = await r.json();
+      alert(j.error || `一键导入完成：成功 ${j.count||0} 个${j.errors?.length ? '，失败 ' + j.errors.length + ' 个：' + j.errors.slice(0,3).join(' | ') : ''}`);
+      load();
+    }
+
+    async function saveGithubToken() {
+      const token = document.getElementById('githubToken').value.trim();
+      const r = await fetch('/api/settings/github-token', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({token})});
+      const j = await r.json();
+      alert(j.ok ? 'GitHub Token 已保存' : '保存失败');
     }
 
     async function addParse() {

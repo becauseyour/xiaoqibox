@@ -101,7 +101,7 @@
       try {
         const r = await fetch('/api/public/home');
         const j = await r.json();
-        const list = j.list || j.list || [];
+        const list = j.list || [] || [];
         renderCards(list, 'homeGrid');
         document.getElementById('empty').style.display = list.length ? 'none' : 'block';
       } catch(e) {

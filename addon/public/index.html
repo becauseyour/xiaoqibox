@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>XiaoQiBox 增强 · OmniBox Beta</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#0d1117;color:#e6edf3;min-height:100vh}
+.top{padding:16px 20px;border-bottom:1px solid #30363d;display:flex;align-items:center;gap:12px;background:#161b22}
+.top h1{font-size:1.1rem;color:#58a6ff}
+.top .sub{font-size:.8rem;color:#8b949e}
+.wrap{max-width:900px;margin:0 auto;padding:20px}
+.card{background:#161b22;border:1px solid #30363d;border-radius:10px;padding:18px;margin-bottom:16px}
+.card h2{font-size:1rem;margin-bottom:12px;color:#c9d1d9}
+input,textarea{width:100%;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#e6edf3;padding:9px 11px;margin:6px 0;font-size:.9rem}
+button{background:#238636;border:none;color:#fff;border-radius:6px;padding:9px 16px;cursor:pointer;font-size:.9rem;margin:4px 4px 4px 0}
+button:hover{background:#2ea043}
+button.secondary{background:#1f6feb}
+button:disabled{opacity:.5;cursor:not-allowed}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.row input{flex:1;min-width:220px}
+.list{max-height:320px;overflow:auto;border:1px solid #30363d;border-radius:6px;margin:10px 0}
+.item{padding:8px 11px;border-bottom:1px solid #21262d;cursor:pointer;display:flex;align-items:center;gap:8px;font-size:.88rem}
+.item:hover{background:#1c2128}
+.item.sel{background:#132a45}
+.item .dir{color:#d29922}.item .py{color:#a371f7}
+.msg{margin-top:10px;font-size:.85rem;color:#8b949e;white-space:pre-wrap}
+.ok{color:#3fb950}.err{color:#f85149}
+a{color:#58a6ff}
+.hint{font-size:.82rem;color:#8b949e;margin-top:8px;line-height:1.6}
+ul{padding-left:20px;font-size:.85rem;color:#8b949e;line-height:1.8}
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>XiaoQiBox 增强</h1>
+  <span class="sub">依赖 OmniBox Beta · 导入的爬虫直接出现在 OmniBox 原生界面</span>
+  <a href="/health" style="margin-left:auto;font-size:.85rem">健康检查</a>
+</div>
+<div class="wrap">
+  <div class="card">
+    <h2>① GitHub 批量导入（走 git clone，绕过 API 限流）</h2>
+    <div class="row">
+      <input id="ghUrl" placeholder="https://github.com/Silent1566/OmniBox-Spider">
+      <input id="ghToken" type="password" placeholder="GitHub Token（可选，私有仓库用）" style="max-width:230px">
+      <button class="secondary" onclick="listGh()">列出仓库</button>
+      <button onclick="importAll()">一键导入全部</button>
+    </div>
+    <div class="hint">OmniBox 原生 github/import 匿名调用会撞 403 限流；这里用 git clone 拉取，不受影响。Python 文件会按 <code>type=python</code> 正确创建，可直接执行。</div>
+    <div id="ghList" class="list" style="display:none"></div>
+    <div class="row">
+      <button id="importSel" onclick="importSel()" style="display:none">导入选中</button>
+      <span id="ghCount"></span>
+    </div>
+    <div id="ghMsg" class="msg"></div>
+  </div>
+
+  <div class="card">
+    <h2>② 本地文件批量导入</h2>
+    <div class="row">
+      <input type="file" id="localFiles" multiple accept=".js,.py,.txt">
+      <button onclick="importLocal()">导入到 OmniBox</button>
+    </div>
+    <div class="hint">按住 Ctrl/Shift 多选。.py 自动识别为 Python 爬虫。</div>
+    <div id="localMsg" class="msg"></div>
+  </div>
+
+  <div class="card">
+    <h2>③ 小七直播聚合</h2>
+    <div class="hint">聚合 akiralereal/iptv 等公开源，按央视/卫视/影视/港澳台等分组写入 OmniBox「直播资源 → IPTV」。</div>
+    <button onclick="refreshLives()">立即更新小七直播</button>
+    <div id="liveMsg" class="msg"></div>
+  </div>
+
+  <div class="card">
+    <h2>说明</h2>
+    <ul>
+      <li>OmniBox Beta 原生已支持 JS / Python 爬虫、订阅、网盘、直播、解析、Emby 等，这些能力保持不变。</li>
+      <li>本增强页只补 OmniBox 缺的部分：不限流的 GitHub 批量导入、本地批量导入、直播聚合。</li>
+      <li>所有数据写入同一个 <code>/app/data/data.sqlite</code>，无需重复配置。</li>
+      <li>增强页地址：<code>http://IP:7812</code>；OmniBox 主界面：<code>http://IP:7023</code>。</li>
+    </ul>
+  </div>
+</div>
+<script>
+let ghItems=[], sel=new Set();
+const $=id=>document.getElementById(id);
+const esc=s=>String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function post(url,data){const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data||{})});return r.json()}
+function show(id,text,ok){$(id).innerHTML=`<span class="${ok?'ok':'err'}">${esc(text)}</span>`}
+
+async function listGh(){
+  const url=$('ghUrl').value.trim(); if(!url)return alert('请填写仓库地址');
+  $('ghMsg').textContent='正在用 git clone 拉取仓库（可能需十几秒）...';
+  const j=await post('/api/xq/github/tree',{url,token:$('ghToken').value.trim()});
+  if(j.error)return show('ghMsg',j.error,false);
+  ghItems=j.items||[]; sel.clear();
+  $('ghList').style.display='block'; $('importSel').style.display='inline-block';
+  $('ghCount').textContent=`共 ${j.count} 个 JS/PY 文件`;
+  $('ghList').innerHTML=ghItems.map((f,i)=>`<div class="item" onclick="tog(${i},this)"><input type="checkbox" id="c${i}"> <span class="${/\\.py$/i.test(f.name)?'py':''}">${/\\.py$/i.test(f.name)?'🐍':'📄'} ${esc(f.path)}</span></div>`).join('')||'<div class="item">未找到文件</div>';
+  show('ghMsg','列出完成，勾选后导入或一键全部',true);
+}
+function tog(i,el){sel.has(i)?sel.delete(i):sel.add(i);el.classList.toggle('sel');$('c'+i).checked=sel.has(i)}
+async function importSel(){
+  const paths=[...sel].map(i=>ghItems[i].path); if(!paths.length)return alert('请先勾选文件');
+  $('ghMsg').textContent='导入中...';
+  const j=await post('/api/xq/github/import',{url:$('ghUrl').value.trim(),token:$('ghToken').value.trim(),paths});
+  if(j.error)return show('ghMsg',j.error,false);
+  show('ghMsg',`成功 ${j.count} 个${j.errors?.length?'，失败 '+j.errors.length+' 个：'+j.errors.slice(0,3).join(' | '):''}`,true);
+}
+async function importAll(){
+  const url=$('ghUrl').value.trim(); if(!url)return alert('请填写仓库地址');
+  if(!confirm('将导入仓库内全部 .js/.py 文件（最多 100 个），继续？'))return;
+  $('ghMsg').textContent='正在拉取并导入...';
+  const j=await post('/api/xq/github/import',{url,token:$('ghToken').value.trim(),paths:ghItems.map(f=>f.path)});
+  if(j.error){
+    // 还没列树则先取树再导入
+    const t=await post('/api/xq/github/tree',{url,token:$('ghToken').value.trim()});
+    if(t.error)return show('ghMsg',t.error,false);
+    const r=await post('/api/xq/github/import',{url,token:$('ghToken').value.trim(),paths:t.items.map(f=>f.path)});
+    return show('ghMsg',r.error||`成功 ${r.count} 个`,!r.error);
+  }
+  show('ghMsg',`成功 ${j.count} 个`,true);
+}
+async function importLocal(){
+  const files=[...$('localFiles').files]; if(!files.length)return alert('请选择文件');
+  $('localMsg').textContent='导入中...';
+  const payload=[]; for(const f of files)payload.push({name:f.name,code:await f.text()});
+  const j=await post('/api/xq/local/import',{files:payload});
+  if(j.error)return show('localMsg',j.error,false);
+  show('localMsg',`成功 ${j.count} 个${j.errors?.length?'，失败：'+j.errors.slice(0,3).join(' | '):''}`,true);
+  $('localFiles').value='';
+}
+async function refreshLives(){
+  $('liveMsg').textContent='正在聚合直播源...';
+  const j=await post('/api/xq/lives/refresh',{});
+  if(j.error)return show('liveMsg',j.error,false);
+  show('liveMsg',j.groups.map(g=>`${g.name}: ${g.count} 个频道${g.error?'('+g.error+')':''}`).join('\n'),true);
+}
+</script>
+</body>
+</html>

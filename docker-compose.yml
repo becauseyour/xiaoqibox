@@ -3,15 +3,16 @@ version: '3.8'
 services:
   xiaoqibox:
     build: .
-    image: xiaoqibox:latest
+    image: xiaoqibox:omnibox-beta
     container_name: xiaoqibox
     restart: unless-stopped
     ports:
-      - "7812:7812"
+      - "7023:7023"   # OmniBox 原生主界面
+      - "7812:7812"   # XiaoQiBox 增强页
     volumes:
-      - ./data:/app/data
+      - /data:/app/data
     environment:
       - TZ=Asia/Shanghai
-      - PORT=7812
-      - NODE_ENV=production
-    # 全局依赖已在镜像中预装，无需额外安装
+      - OMNIBOX_API=http://127.0.0.1:7023
+      - ADDON_PORT=7812
+      - XQ_LIVE_AUTOREFRESH=1

@@ -1,26 +1,24 @@
-# XiaoQiBox
+# XiaoQiBox（基于 OmniBox Beta 的增强版）
 
-欢迎使用 XiaoQiBox！
+> 不再自己重写后端。本项目 **FROM `lampon/omnibox:beta`**，完整保留 OmniBox 原生能力（JS/Python 爬虫、订阅、网盘、直播、解析、Emby、视频嗅探），只补上 OmniBox 缺的几件事。
 
-一站式影视聚合面板，参考 OmniBox 设计。
+## 为什么改成这样
 
-- **根路径** `http://ip:7812` ：OmniBox 风格播放界面（搜索、卡片、播放）
-- **管理端** `http://ip:7812/admin` ：管理面板（后缀可自定义，默认 admin）
+旧的独立实现（`legacy/`）自己写后端，爬虫导入和 Python 执行一直不稳。OmniBox Beta 本身已经把 JS/Python 爬虫执行器做得很好，实测 `type=python` 的爬虫能正常创建并执行。所以更合理的做法是**站在它的肩上做增量**，而不是重复造轮子。
 
-## 特点
+实测结论（OmniBox Beta `v3.2.1-beta.1`）：
 
-- 开箱即用：Docker 预装 Node / Python / 常用依赖
-- 欢迎使用xiaoqibox
-- 播放页 + 管理页分离
-- 爬虫支持 JS / Python
-- GitHub 仓库浏览 + 选择性导入 + 一键递归导入全部 JS/PY
-- 解析规则、直播源管理
-- 网盘仅个人使用，订阅可选共享/本地
-- 订阅格式：TVBox / OK影视 / 影视仓 / 猫源
-- 面板内搜索测试、备份恢复、密码保护
-- 管理端移动端适配
+| 能力 | OmniBox Beta 原生 | 本增强版 |
+|---|---|---|
+| JS 爬虫执行 | ✅ | ✅ 保留 |
+| Python 爬虫执行 | ✅（需用 `type=python`） | ✅ 保留 + 导入时自动用正确类型 |
+| 订阅 / 网盘 / 解析 / Emby / 直播 | ✅ | ✅ 保留 |
+| GitHub 批量导入 | ⚠️ 原生有，但匿名调用撞 **403 API 限流** | ✅ 走 `git clone`，不受限流 |
+| 本地 `.js/.py` 批量导入 | ❌ | ✅ |
+| Python 源正确落盘为 `index.py` | ⚠️ 需知道 `type=python` 这个坑 | ✅ 自动处理 |
+| 小七直播多源聚合分组 | ❌ | ✅ |
 
-## 快速部署
+## 部署
 
 ```bash
 docker compose up -d --build
@@ -29,20 +27,49 @@ docker compose up -d --build
 或：
 
 ```bash
+docker build -t xiaoqibox:omnibox-beta .
 docker run -d --name xiaoqibox --restart unless-stopped \
-  -p 7812:7812 -v $(pwd)/data:/app/data -e TZ=Asia/Shanghai \
-  ghcr.io/becauseyour/xiaoqibox:latest
+  -p 7023:7023 -p 7812:7812 \
+  -v /data:/app/data \
+  -e TZ=Asia/Shanghai \
+  -e XQ_LIVE_AUTOREFRESH=1 \
+  xiaoqibox:omnibox-beta
 ```
 
-默认端口 **7812**。
+- **OmniBox 原生主界面**：`http://IP:7023`
+- **XiaoQiBox 增强页**：`http://IP:7812`
 
-## 使用
+> 注意端口：OmniBox 容器固定监听 **7023**（不读 `PORT` 环境变量）。`-p 7811:7811` 是错的，必须用 `7023:7023`。增强页用 7812，需额外映射。
 
-1. 打开 `http://ip:7812` 进入播放页。
-2. 点击右上角「管理」或直接访问 `/admin` 进入管理端。
-3. 在「爬虫管理」中导入 OmniBox-Spider 或自己的源。
-4. 可在设置中修改管理端后缀。
+## 增强页功能
 
-## 免责声明
+1. **GitHub 批量导入**：输入仓库地址 → 列出全部 `.js/.py` → 勾选导入或一键全部。用 `git clone` 实现，绕开 OmniBox 原生 GitHub API 的匿名 403 限流；私有仓库可填 Token。
+2. **本地批量导入**：多选本地 `.js/.py/.txt` 文件，一次导入；`.py` 自动创建为 `type=python`。
+3. **小七直播聚合**：抓取 akiralereal/iptv 等公开源，按央视/卫视/影视/港澳台/体育等分组，写入 OmniBox「直播资源 → IPTV」，支持每天 18:00 自动更新（`XQ_LIVE_AUTOREFRESH=1`）。
 
-仅供学习研究与个人娱乐。请遵守法律法规。
+所有数据都通过 **OmniBox 自身 API** 写入同一个 `/app/data/data.sqlite`，导入的爬虫和直播在 OmniBox 原生界面里直接可见、可直接运行，不需要二次配置。
+
+## 项目结构
+
+```
+.
+├── Dockerfile              # FROM lampon/omnibox:beta，安装并启动增强服务
+├── entrypoint.sh           # 同时启动 OmniBox 主程序(:7023) 与增强服务(:7812)
+├── docker-compose.yml      # 端口与数据卷配置
+├── addon/                  # 增强服务
+│   ├── server.js           # API 与静态页
+│   ├── github.js           # git clone 方式拉取 GitHub 仓库
+│   ├── omni.js             # 通过 OmniBox API 写入数据
+│   ├── lives.js            # 小七直播聚合
+│   ├── public/index.html   # 增强页
+│   └── package.json
+└── legacy/                 # 旧的独立实现（已废弃，仅作存档参考）
+```
+
+## CI
+
+`.github/workflows/docker.yml` 会在 push 到 `main` 时构建并推送镜像到 GHCR。
+
+## 许可
+
+同原项目，见 [LICENSE](./LICENSE)。OmniBox Beta 镜像版权归其作者所有；本项目仅做增量封装。

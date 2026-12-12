@@ -280,9 +280,18 @@ def write_m3u_files(groups):
 
 
 def iptv_payload(name, url, content, base=None):
-    # 后端只接受 name/url/content/type/isActive 等字段；多余字段会触发 400，
-    # 更新时只传这些必要字段（ID 由 URL 携带），不动用户其它设置。
-    return {'name': name, 'url': url, 'content': content, 'type': 'm3u', 'isActive': 1}
+    # 后端只接受 name/url/content/type/isActive 等字段；多余字段会触发 400。
+    # 关键：更新已有分组时保留用户当前的启用/禁用状态（isActive），
+    # 这样用户在界面「不用」某分组后，每日更新不会把它重新启用。
+    # 只有新建分组才默认启用（isActive=1）。
+    active = 1
+    if base is not None:
+        cur = base.get('isActive', base.get('is_active', 1))
+        try:
+            active = int(cur)
+        except (TypeError, ValueError):
+            active = 1
+    return {'name': name, 'url': url, 'content': content, 'type': 'm3u', 'isActive': active}
 
 
 def sync_iptv(files):
@@ -336,13 +345,20 @@ def sync_iptv(files):
             log('同步 IPTV 失败 %s: %s' % (name, e))
         time.sleep(0.15)
 
-    # 3) 设「央视」为默认分组
+    # 3) 设默认分组：优先「央视」；若央视被用户禁用，则选第一个启用的小七分组。
+    #    尊重用户「不用某分组」的选择，不把禁用的源设为默认。
     try:
         fresh = list_iptv() or []
-        cctv = next((x for x in fresh if (x.get('name') or '') == '小七直播-央视'), None)
-        if cctv and not cctv.get('isDefault', cctv.get('is_default', 0)):
-            api('POST', '/api/iptv/%s/default' % cctv.get('id'))
-            log('已设置默认分组: 小七直播-央视')
+        xq_items = [x for x in fresh if (x.get('name') or '').startswith('小七直播-')]
+        enabled = [x for x in xq_items if int(x.get('isActive', x.get('is_active', 1)) or 0) == 1]
+        target = next((x for x in enabled if x.get('name') == '小七直播-央视'), None)
+        if target is None and enabled:
+            # 按预设分组顺序取第一个启用的，避免「其他」这类杂项当默认
+            order = {('小七直播-' + g): i for i, g in enumerate(GROUPS)}
+            target = sorted(enabled, key=lambda x: order.get(x.get('name'), 999))[0]
+        if target and not target.get('isDefault', target.get('is_default', 0)):
+            api('POST', '/api/iptv/%s/default' % target.get('id'))
+            log('已设置默认分组: %s' % target.get('name'))
     except Exception as e:
         log('设置默认分组失败（不影响使用）: %s' % e)
 

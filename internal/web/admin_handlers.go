@@ -217,12 +217,13 @@ func (s *Server) handleAdminSites(c *Ctx) {
 		errMsg = "该接口已经存在，不要重复添加"
 	}
 	data := map[string]any{
-		"Sites":   list,
-		"Total":   len(list),
-		"Enabled": enabled,
-		"Presets": s.presets(),
-		"Notice":  notice,
-		"ErrMsg":  errMsg,
+		"Sites":          list,
+		"Total":          len(list),
+		"Enabled":        enabled,
+		"Presets":        s.presets(),
+		"ParseSignModes": vod.ParseSignModes,
+		"Notice":         notice,
+		"ErrMsg":         errMsg,
 	}
 	s.render(c, "admin_sites", data)
 }
@@ -248,10 +249,23 @@ func (s *Server) handleAdminSiteSave(c *Ctx) {
 		http.Redirect(c.W, c.R, "/admin/sites?err=empty", http.StatusFound)
 		return
 	}
-	if id > 0 {
-		_ = s.st.UpdateSite(id, name, api, enabled, sortN)
-	} else {
-		_ = s.st.CreateSite(name, api, enabled, sortN)
+	site := &store.Site{
+		ID:        id,
+		Name:      name,
+		API:       api,
+		Enabled:   enabled,
+		Sort:      sortN,
+		Kind:      c.Form("kind"),
+		ParseAPI:  c.Form("parse_api"),
+		ParseType: atoiSafe(c.Form("parse_type")),
+		ParseExt:  c.Form("parse_ext"),
+		ParseSign: c.Form("parse_sign"),
+		ParseKey:  c.Form("parse_key"),
+		Ext:       c.Form("ext"),
+	}
+	if err := s.st.SaveSite(site); err != nil {
+		http.Redirect(c.W, c.R, "/admin/sites?err=save", http.StatusFound)
+		return
 	}
 	http.Redirect(c.W, c.R, "/admin/sites?ok=saved", http.StatusFound)
 }
@@ -288,6 +302,47 @@ func (s *Server) handleAdminSiteTest(c *Ctx) {
 		"samples":    res.Samples,
 		"api":        res.API,
 	})
+}
+
+// handleAdminParseTest 测试解析服务：用一个真实播放页试解析，返回是否拿到直链。
+func (s *Server) handleAdminParseTest(c *Ctx) {
+	api := c.Query("api")
+	if api == "" {
+		api = c.Form("api")
+	}
+	sign := c.Query("sign")
+	key := c.Query("key")
+	sample := c.Query("sample")
+
+	x := &store.Site{ParseAPI: api, ParseSign: sign, ParseKey: key}
+	cfg := signConfigOf(x)
+
+	ctx, cancel := context.WithTimeout(c.R.Context(), 18*time.Second)
+	defer cancel()
+	p := vod.NewTVBoxParser()
+	ok, msg := p.CheckParse(ctx, api, cfg, sample)
+
+	reqURL := vod.BuildParseURL(api, sampleOrDefault(sample), cfg)
+	writeJSON(c, 200, map[string]any{
+		"ok":      ok,
+		"msg":     msg,
+		"request": shortenURL(reqURL, 200),
+	})
+}
+
+func sampleOrDefault(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return "https://www.iqiyi.com/v_19rrooxbfw.html"
+	}
+	return s
+}
+
+func shortenURL(u string, n int) string {
+	r := []rune(u)
+	if len(r) <= n {
+		return u
+	}
+	return string(r[:n]) + "…"
 }
 
 // presetRow 预置站点 + 当前是否已添加。

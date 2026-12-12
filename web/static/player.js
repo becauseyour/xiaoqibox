@@ -18,12 +18,30 @@
     if (msg) msg.textContent = text;
   }
 
-  function play(url) {
+  // 解析服务有时要求带 Referer / UA，这里把后端给的 header 传给播放器
+  function parseHeaders(list) {
+    var out = {};
+    (list || []).forEach(function (item) {
+      var i = String(item).indexOf('=');
+      if (i > 0) out[String(item).slice(0, i)] = String(item).slice(i + 1);
+    });
+    return out;
+  }
+
+  function play(url, headers) {
     if (!url) { fail('没有拿到播放地址'); return; }
     if (mask) mask.classList.add('hide');
 
     if (window.Hls && window.Hls.isSupported() && /\.m3u8(\?|$)/i.test(url)) {
-      hls = new window.Hls({ maxBufferLength: 30, enableWorker: true });
+      var opt = { maxBufferLength: 30, enableWorker: true };
+      if (headers && Object.keys(headers).length) {
+        opt.xhrSetup = function (xhr) {
+          for (var k in headers) {
+            try { xhr.setRequestHeader(k, headers[k]); } catch (e) {}
+          }
+        };
+      }
+      hls = new window.Hls(opt);
       hls.loadSource(url);
       hls.attachMedia(video);
       hls.on(window.Hls.Events.ERROR, function (_, data) {
@@ -60,7 +78,7 @@
       var r = await fetch(q, { credentials: 'same-origin' });
       var d = await r.json();
       if (!d.ok) throw new Error(d.msg || '解析失败');
-      play(d.url);
+      play(d.url, parseHeaders(d.headers));
     } catch (e) {
       fail('播放失败：' + e.message);
     }

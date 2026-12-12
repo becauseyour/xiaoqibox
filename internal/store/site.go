@@ -6,6 +6,13 @@ import (
 	"strings"
 )
 
+// 站点形态。
+const (
+	SiteKindCollect = "collect" // 苹果CMS 采集接口（默认）
+	SiteKindTVBox   = "tvbox"   // TVBox 风格：采集接口 + 解析服务
+	SiteKindCatVod  = "catvod"  // CatVod 爬虫口令（csp_xxx）
+)
+
 // Site 影视采集站。
 type Site struct {
 	ID        int64
@@ -14,14 +21,32 @@ type Site struct {
 	Enabled   bool
 	Sort      int
 	CreatedAt int64
+
+	Kind      string // 见 SiteKind*
+	ParseAPI  string // 解析服务地址（TVBox 形态）
+	ParseType int    // 0 直连 / 1 嗅探 / 2 解析服务 / 3 聚合
+	ParseExt  string // 解析服务额外参数（对应 ext）
+	ParseSign string // 签名方式：none/access/md5/token
+	ParseKey  string // 签名密钥或 token
+	Ext       string // 爬虫 extras（JSON），csp_xxx 与 JS 爬虫用
 }
 
 // Key 站点的稳定标识（用于播放参数，避免暴露数据库 ID）。
 func (s *Site) Key() string { return s.Name }
 
+// SiteCols 站点查询字段（顺序与 siteArgs 对应）。
+const SiteCols = `id,name,api,enabled,sort,created_at,
+	kind,parse_api,parse_type,parse_ext,parse_sign,parse_key,ext`
+
+// siteArgs 组装 Scan 目标。
+func siteArgs(x *Site, en *int) []any {
+	return []any{&x.ID, &x.Name, &x.API, en, &x.Sort, &x.CreatedAt,
+		&x.Kind, &x.ParseAPI, &x.ParseType, &x.ParseExt, &x.ParseSign, &x.ParseKey, &x.Ext}
+}
+
 // ListSites 列出资源站；enabledOnly 为 true 时只返回启用的。
 func (s *Store) ListSites(enabledOnly bool) ([]Site, error) {
-	q := `SELECT id,name,api,enabled,sort,created_at FROM sites`
+	q := `SELECT ` + SiteCols + ` FROM sites`
 	if enabledOnly {
 		q += ` WHERE enabled=1`
 	}
@@ -35,22 +60,50 @@ func (s *Store) ListSites(enabledOnly bool) ([]Site, error) {
 	for rows.Next() {
 		var x Site
 		var en int
-		if err := rows.Scan(&x.ID, &x.Name, &x.API, &en, &x.Sort, &x.CreatedAt); err != nil {
+		if err := rows.Scan(siteArgs(&x, &en)...); err != nil {
 			return nil, err
 		}
 		x.Enabled = en == 1
+		x.Kind = normalizeKind(x.Kind)
 		out = append(out, x)
 	}
 	return out, rows.Err()
 }
 
 // SiteByName 按名称查。
+// migrateSites 为旧库补上爬虫相关字段（SQLite 加列很便宜，重复执行用 IF NOT EXISTS 兜住）。
+func (s *Store) migrateSites() error {
+	cols := []struct{ name, def string }{
+		{"kind", "TEXT NOT NULL DEFAULT 'collect'"},
+		{"parse_api", "TEXT NOT NULL DEFAULT ''"},
+		{"parse_type", "INTEGER NOT NULL DEFAULT 0"},
+		{"parse_ext", "TEXT NOT NULL DEFAULT ''"},
+		{"parse_sign", "TEXT NOT NULL DEFAULT 'none'"},
+		{"parse_key", "TEXT NOT NULL DEFAULT ''"},
+		{"ext", "TEXT NOT NULL DEFAULT ''"},
+	}
+	for _, c := range cols {
+		var n int
+		err := s.db.QueryRow(
+			`SELECT COUNT(*) FROM pragma_table_info('sites') WHERE name=?`, c.name).Scan(&n)
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			continue
+		}
+		if _, err := s.db.Exec(`ALTER TABLE sites ADD COLUMN ` + c.name + ` ` + c.def); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Store) SiteByName(name string) (*Site, error) {
 	var x Site
 	var en int
 	err := s.db.QueryRow(
-		`SELECT id,name,api,enabled,sort,created_at FROM sites WHERE name=?`, name).
-		Scan(&x.ID, &x.Name, &x.API, &en, &x.Sort, &x.CreatedAt)
+		`SELECT `+SiteCols+` FROM sites WHERE name=?`, name).Scan(siteArgs(&x, &en)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -66,8 +119,7 @@ func (s *Store) SiteByID(id int64) (*Site, error) {
 	var x Site
 	var en int
 	err := s.db.QueryRow(
-		`SELECT id,name,api,enabled,sort,created_at FROM sites WHERE id=?`, id).
-		Scan(&x.ID, &x.Name, &x.API, &en, &x.Sort, &x.CreatedAt)
+		`SELECT `+SiteCols+` FROM sites WHERE id=?`, id).Scan(siteArgs(&x, &en)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -78,15 +130,45 @@ func (s *Store) SiteByID(id int64) (*Site, error) {
 	return &x, nil
 }
 
+// normalizeKind 空值按采集站处理。
+func normalizeKind(k string) string {
+	switch strings.TrimSpace(k) {
+	case SiteKindTVBox, SiteKindCatVod:
+		return strings.TrimSpace(k)
+	default:
+		return SiteKindCollect
+	}
+}
+
 // CreateSite 新增站点。
 func (s *Store) CreateSite(name, api string, enabled bool, sort int) error {
+	return s.SaveSite(&Site{Name: name, API: api, Enabled: enabled, Sort: sort})
+}
+
+// SaveSite 新增或更新站点（ID 为 0 时新增）。
+func (s *Store) SaveSite(x *Site) error {
 	en := 0
-	if enabled {
+	if x.Enabled {
 		en = 1
 	}
+	kind := normalizeKind(x.Kind)
+	if x.ID > 0 {
+		_, err := s.db.Exec(
+			`UPDATE sites SET name=?, api=?, enabled=?, sort=?, kind=?, parse_api=?,
+			 parse_type=?, parse_ext=?, parse_sign=?, parse_key=?, ext=? WHERE id=?`,
+			strings.TrimSpace(x.Name), strings.TrimSpace(x.API), en, x.Sort, kind,
+			strings.TrimSpace(x.ParseAPI), x.ParseType, strings.TrimSpace(x.ParseExt),
+			strings.TrimSpace(x.ParseSign), strings.TrimSpace(x.ParseKey),
+			strings.TrimSpace(x.Ext), x.ID)
+		return err
+	}
 	_, err := s.db.Exec(
-		`INSERT INTO sites(name,api,enabled,sort,created_at) VALUES(?,?,?,?,?)`,
-		strings.TrimSpace(name), strings.TrimSpace(api), en, sort, now())
+		`INSERT INTO sites(name,api,enabled,sort,created_at,kind,parse_api,parse_type,
+		 parse_ext,parse_sign,parse_key,ext) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+		strings.TrimSpace(x.Name), strings.TrimSpace(x.API), en, x.Sort, now(), kind,
+		strings.TrimSpace(x.ParseAPI), x.ParseType, strings.TrimSpace(x.ParseExt),
+		strings.TrimSpace(x.ParseSign), strings.TrimSpace(x.ParseKey),
+		strings.TrimSpace(x.Ext))
 	return err
 }
 
@@ -120,6 +202,9 @@ var DefaultSites = []struct {
 	{"无尽资源", "https://api.wujinapi.me/api.php/provide/vod/"},
 	{"电影天堂", "https://caiji.dyttzyapi.com/api.php/provide/vod/"},
 }
+
+// Migrate 执行表结构增量升级。
+func (s *Store) Migrate() error { return s.migrateSites() }
 
 // SeedSites 首次启动写入默认站点（仅当表为空）。
 func (s *Store) SeedSites() error {

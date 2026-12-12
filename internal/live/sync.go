@@ -16,18 +16,18 @@ import (
 
 // Stats 同步状态。
 type Stats struct {
-	Channels   int            `json:"channels"`    // 线路总数
-	Unique     int            `json:"unique"`      // 去重后频道数
-	Groups     int            `json:"groups"`      // 分组数
-	LastSync   time.Time      `json:"last_sync"`   // 上次同步时间
-	LastMode   string         `json:"last_mode"`   // 在线更新 / 缓存降级
-	LastError  string         `json:"last_error"`  // 最近一次错误
-	Succeeded  int            `json:"succeeded"`   // 成功源数
-	SourceRes  []SourceResult `json:"source_res"`  // 各源明细
-	SpeedTest  bool           `json:"speedtest"`   // 是否开启了测速
-	Testing    bool           `json:"testing"`     // 是否正在测速
-	TestedOK   int            `json:"tested_ok"`   // 测速通过的线路数
-	KeepPerCh  int            `json:"keep_per_ch"` // 每频道保留线路数
+	Channels  int            `json:"channels"`    // 线路总数
+	Unique    int            `json:"unique"`      // 去重后频道数
+	Groups    int            `json:"groups"`      // 分组数
+	LastSync  time.Time      `json:"last_sync"`   // 上次同步时间
+	LastMode  string         `json:"last_mode"`   // 在线更新 / 缓存降级
+	LastError string         `json:"last_error"`  // 最近一次错误
+	Succeeded int            `json:"succeeded"`   // 成功源数
+	SourceRes []SourceResult `json:"source_res"`  // 各源明细
+	SpeedTest bool           `json:"speedtest"`   // 是否开启了测速
+	Testing   bool           `json:"testing"`     // 是否正在测速
+	TestedOK  int            `json:"tested_ok"`   // 测速通过的线路数
+	KeepPerCh int            `json:"keep_per_ch"` // 每频道保留线路数
 }
 
 // Manager 直播同步管理器。
@@ -48,8 +48,8 @@ type Manager struct {
 }
 
 type cacheFile struct {
-	SavedAt  time.Time   `json:"saved_at"`
-	Channels []Channel   `json:"channels"`
+	SavedAt  time.Time `json:"saved_at"`
+	Channels []Channel `json:"channels"`
 }
 
 // NewManager 创建管理器。

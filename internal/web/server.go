@@ -24,13 +24,13 @@ import (
 
 // Server HTTP 服务。
 type Server struct {
-	cfg   *config.Config
-	st    *store.Store
-	auth  *auth.Manager
-	vods  *vod.Aggregator
-	live  *live.Manager
-	pages map[string]*template.Template
-	fsys  fs.FS
+	cfg    *config.Config
+	st     *store.Store
+	auth   *auth.Manager
+	vods   *vod.Aggregator
+	live   *live.Manager
+	pages  map[string]*template.Template
+	fsys   fs.FS
 	static http.Handler
 
 	baseIP   string
@@ -195,6 +195,7 @@ func (s *Server) Handler() http.Handler {
 		{method: "POST", pattern: "/admin/sites/toggle", h: s.handleAdminSiteToggle, auth: true, admin: true},
 		{method: "GET", pattern: "/admin/sites/test", h: s.handleAdminSiteTest, auth: true, admin: true},
 		{method: "POST", pattern: "/admin/sites/import", h: s.handleAdminSiteImport, auth: true, admin: true},
+		{method: "GET", pattern: "/admin/sites/parse-test", h: s.handleAdminParseTest, auth: true, admin: true},
 		{method: "GET", pattern: "/admin/live", h: s.handleAdminLive, auth: true, admin: true},
 		{method: "POST", pattern: "/admin/live/add", h: s.handleAdminLiveAdd, auth: true, admin: true},
 		{method: "POST", pattern: "/admin/live/toggle", h: s.handleAdminLiveToggle, auth: true, admin: true},

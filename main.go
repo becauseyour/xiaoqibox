@@ -39,6 +39,9 @@ func main() {
 	}
 	defer st.Close()
 
+	if err := st.Migrate(); err != nil {
+		log.Fatalf("数据库升级失败: %v", err)
+	}
 	if err := st.SeedSites(); err != nil {
 		log.Printf("初始化资源站失败: %v", err)
 	}

@@ -157,10 +157,14 @@ h3 { font-size: 15px; }
 .drop-form {
   position: absolute; right: 0; top: 110%; z-index: 30;
   background: var(--card); border: 1px solid var(--line); border-radius: 10px;
-  padding: 10px; box-shadow: var(--shadow);
+  padding: 12px; box-shadow: var(--shadow);
   display: flex; gap: 6px; align-items: center; flex-wrap: wrap; min-width: 240px;
+  /* 操作列窄、表格又有横向滚动，弹层不能被裁掉 */
+  display: flex;
 }
-.drop-form.wide { min-width: 420px; }
+/* 表格里有下拉弹层时不能被 panel 的 overflow:hidden 裁掉 */
+.panel.nopad { overflow: visible; }
+.drop-form.wide { min-width: 460px; max-width: 520px; }
 .drop-form input {
   padding: 6px 9px; border-radius: 7px; font-size: 12.5px;
   background: var(--bg-2); border: 1px solid var(--line); color: var(--text);
@@ -415,7 +419,7 @@ h3 { font-size: 15px; }
   background: var(--card); border: 1px solid var(--line); border-radius: 14px;
   padding: 22px; margin-bottom: 18px;
 }
-.panel.nopad { padding: 0; overflow: hidden; }
+.panel.nopad { padding: 0; overflow: visible; }
 .panel h2 { margin-bottom: 14px; font-size: 16px; }
 
 .copy-row { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
@@ -585,3 +589,27 @@ h3 { font-size: 15px; }
   white-space: nowrap;
 }
 .preset-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+/* ---------- 资源站：编辑面板内分组 ---------- */
+.drop-form.wide { flex-direction: column; align-items: stretch; max-width: 480px; }
+.drop-form.wide > input { width: 100%; }
+.drop-form.wide > .chk { display: flex; align-items: center; gap: 6px; }
+.drop-group {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+.drop-group label {
+  display: flex; flex-direction: column; gap: 4px;
+  font-size: 11.5px; color: var(--muted); min-width: 0;
+}
+.drop-group label.grow, .drop-group label.span2 { grid-column: span 2; }
+.drop-group input, .drop-group select {
+  height: 30px; width: 100%; padding: 0 8px; border-radius: 7px; font-size: 12.5px;
+  background: var(--bg-2); border: 1px solid var(--line); color: var(--text);
+  min-width: 0;
+}
+.drop-form.wide > button[type=submit] { align-self: flex-end; }

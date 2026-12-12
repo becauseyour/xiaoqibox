@@ -261,7 +261,7 @@ func (s *Server) handleResolve(c *Ctx) {
 		return
 	}
 	raw := eps[epIdx].URL
-	playURL, err := s.vods.Client.ResolvePlayWithContext(ctx, raw)
+	playURL, hdrs, err := s.vods.Client.ResolveForSite(ctx, raw, sitePlayOf(ref))
 	if err != nil {
 		writeJSON(c, 502, map[string]any{
 			"ok": false, "msg": "解析播放地址失败：" + err.Error(), "raw": raw,
@@ -269,9 +269,13 @@ func (s *Server) handleResolve(c *Ctx) {
 		return
 	}
 	// 不记录历史，历史由前端在真正开始播放后写入
-	writeJSON(c, 200, map[string]any{
+	resp := map[string]any{
 		"ok": true, "url": playURL, "name": eps[epIdx].Name,
-	})
+	}
+	if len(hdrs) > 0 {
+		resp["headers"] = hdrs
+	}
+	writeJSON(c, 200, resp)
 }
 
 func (s *Server) handleLiveGroups(c *Ctx) {

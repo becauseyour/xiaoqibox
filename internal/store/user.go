@@ -21,15 +21,15 @@ var ErrNotFound = errors.New("记录不存在")
 
 // User 用户。
 type User struct {
-	ID          int64
-	Username    string
+	ID           int64
+	Username     string
 	PasswordHash string
-	Role        string
-	Status      string
-	InviteCode  string
-	CreatedAt   int64
-	LastLoginAt int64
-	LastLoginIP string
+	Role         string
+	Status       string
+	InviteCode   string
+	CreatedAt    int64
+	LastLoginAt  int64
+	LastLoginIP  string
 }
 
 // IsAdmin 是否管理员。

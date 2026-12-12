@@ -8,6 +8,7 @@
   <h2>新增资源站</h2>
   <form method="post" action="/admin/sites/save" class="form inline-form">
     <input type="hidden" name="id" value="0">
+    <input type="hidden" name="kind" value="collect">
     <label><span>名称</span><input type="text" name="name" placeholder="如：非凡资源" required></label>
     <label class="grow"><span>接口地址</span><input type="text" name="api" id="new-api" placeholder="https://api.example.com 或 https://api.example.com/api.php/provide/vod/" required></label>
     <label><span>排序</span><input type="number" name="sort" value="0" min="0" style="width:88px"></label>
@@ -18,7 +19,7 @@
   <div class="test-box" id="test-new-api"></div>
   <p class="muted small">
     支持<b>苹果CMS v10 标准 JSON 接口</b>。只填域名（如 <code>https://api.xxx.com</code>）会自动补全 <code>/api.php/provide/vod/</code>。
-    地址不可用时该站会在首页/搜索里自动跳过，不影响其它站。
+    同一接口不允许重复添加；地址不可用时该站会在首页/搜索里自动跳过，不影响其它站。
   </p>
 </section>
 
@@ -49,16 +50,22 @@
     <span class="muted small">共 {{.Total}} 个，启用 {{.Enabled}} 个</span>
   </div>
 <table class="tbl">
-  <thead><tr><th>排序</th><th>名称</th><th>接口</th><th>状态</th><th class="right">操作</th></tr></thead>
+  <thead><tr><th>排序</th><th>名称</th><th>接口</th><th>形态</th><th>状态</th><th class="right">操作</th></tr></thead>
   <tbody>
   {{range .Sites}}
     <tr>
-      <td class="mono" style="width:56px">{{.Sort}}</td>
-      <td class="nowrap" style="width:120px"><b>{{.Name}}</b></td>
-      <td class="mono muted" style="max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="{{.API}}">{{.API}}</td>
-      <td class="nowrap" style="width:72px">{{if .Enabled}}<span class="tag ok">启用</span>{{else}}<span class="tag">停用</span>{{end}}</td>
-      <td class="right nowrap" style="width:280px">
+      <td class="mono" style="width:52px">{{.Sort}}</td>
+      <td class="nowrap" style="width:112px"><b>{{.Name}}</b></td>
+      <td class="mono muted" style="max-width:250px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="{{.API}}">{{.API}}</td>
+      <td class="nowrap" style="width:104px">
+        {{if eq .Kind "tvbox"}}<span class="tag gold">TVBox</span>
+        {{else if eq .Kind "catvod"}}<span class="tag gold">CatVod</span>
+        {{else}}<span class="tag">采集</span>{{end}}
+      </td>
+      <td class="nowrap" style="width:58px">{{if .Enabled}}<span class="tag ok">启用</span>{{else}}<span class="tag">停用</span>{{end}}</td>
+      <td class="right nowrap" style="width:250px">
         <button class="btn tiny" type="button" data-test-api="{{.API}}">测试</button>
+        {{if .ParseAPI}}<button class="btn tiny" type="button" data-test-parse="{{.ParseAPI}}" data-sign="{{.ParseSign}}" data-key="{{.ParseKey}}">解析</button>{{end}}
         <form method="post" action="/admin/sites/toggle" class="inline">
           <input type="hidden" name="id" value="{{.ID}}">
           <input type="hidden" name="enabled" value="{{if .Enabled}}0{{else}}1{{end}}">
@@ -72,6 +79,30 @@
             <input type="text" name="api" value="{{.API}}" required>
             <input type="number" name="sort" value="{{.Sort}}" min="0" style="width:80px">
             <label class="chk"><input type="checkbox" name="enabled" value="1" {{if .Enabled}}checked{{end}}> 启用</label>
+
+            <div class="drop-group">
+              <label><span>形态</span>
+                <select name="kind">
+                  <option value="collect" {{if eq .Kind "collect"}}selected{{end}}>采集接口（默认）</option>
+                  <option value="tvbox" {{if eq .Kind "tvbox"}}selected{{end}}>TVBox（接口 + 解析）</option>
+                  <option value="catvod" {{if eq .Kind "catvod"}}selected{{end}}>CatVod 爬虫口令</option>
+                </select>
+              </label>
+              <label class="grow"><span>解析服务</span><input type="text" name="parse_api" value="{{.ParseAPI}}" placeholder="https://解析服务地址/?url="></label>
+              <label><span>签名</span>
+                <select name="parse_sign">
+                  <option value="none" {{if or (eq .ParseSign "none") (eq .ParseSign "")}}selected{{end}}>不签名</option>
+                  <option value="access" {{if eq .ParseSign "access"}}selected{{end}}>access</option>
+                  <option value="md5" {{if eq .ParseSign "md5"}}selected{{end}}>md5</option>
+                  <option value="token" {{if eq .ParseSign "token"}}selected{{end}}>token</option>
+                </select>
+              </label>
+            </div>
+            <div class="drop-group">
+              <label><span>密钥 / Token</span><input type="text" name="parse_key" value="{{.ParseKey}}" placeholder="md5 末尾加 ! 带时间戳"></label>
+              <label class="span2"><span>爬虫 extras（JSON）</span><input type="text" name="ext" value="{{.Ext}}" placeholder='csp_xxx 需要时填 {"siteUrl":"..."}'></label>
+            </div>
+
             <button class="btn tiny primary" type="submit">保存</button>
           </form>
         </details>
@@ -82,15 +113,39 @@
       </td>
     </tr>
   {{else}}
-    <tr><td colspan="5" class="muted">还没有资源站，可以点上面的「一键检测并导入」。</td></tr>
+    <tr><td colspan="6" class="muted">还没有资源站，可以点上面的「一键检测并导入」。</td></tr>
   {{end}}
   </tbody>
 </table>
 </section>
 
+<section class="panel">
+  <h2>关于「爬虫」</h2>
+  <p class="small">
+    TVBox 生态里的爬虫分两层：<b>spider</b>（把网页/App 抓成片单）和 <b>parse</b>（把播放页换成直链）。
+    本项目的采集接口已经顶掉了 spider 那一层，缺的是 parse，所以这里做的是完整的 <b>parse 解析协议</b>，四种签名方式都支持：
+  </p>
+  <table class="tbl">
+    <thead><tr><th style="width:110px">签名方式</th><th>说明</th></tr></thead>
+    <tbody>
+    {{range .ParseSignModes}}
+      <tr><td><b>{{.Name}}</b></td><td class="muted">{{.Desc}}</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+  <p class="small muted" style="margin-top:10px">
+    填好解析服务地址后点列表里的「解析」按钮，会用真实播放页试一次，返回直链即可用。
+    已经是 <code>.m3u8</code> 直链的地址不会走解析，只有需要二次解析的才走，所以配错也不会影响整体。
+  </p>
+  <p class="small muted">
+    <b>csp_xxx / jar 爬虫</b>：属于 CatVod 的 Java 爬虫，依赖客户端自带的 dex 运行环境，服务端无法直接执行。
+    这类源只能在 OK影视、影视仓等客户端里单独添加。本项目的资源站专注采集接口这一层。
+  </p>
+</section>
+
 <script>
 (function () {
-  function box(el) {
+  function testBox(el) {
     var sel = el.dataset.testApi || '';
     if (sel && sel.indexOf('#') === 0) {
       return document.getElementById('test-new-' + sel.slice(1));
@@ -109,7 +164,7 @@
     }
     return null;
   }
-  function target(el) {
+  function testTarget(el) {
     var sel = el.dataset.testApi || '';
     if (sel && sel.indexOf('#') === 0) {
       var input = document.querySelector(sel);
@@ -117,25 +172,47 @@
     }
     return sel;
   }
-  function render(next, d) {
+  function show(next, ok, msg, extra) {
     if (!next) { return; }
-    var cls = d.ok ? 'ok' : 'err';
-    var extra = d.ok ? ('　' + d.elapsed_ms + 'ms' + (d.samples && d.samples.length ? '　样例：' + d.samples.join('、') : '')) : '';
-    next.innerHTML = '<span class="test-res ' + cls + '">' + (d.ok ? '✔ 可用' : '✘ 不可用') + '　' + d.msg + extra + '</span>';
+    next.innerHTML = '<span class="test-res ' + (ok ? 'ok' : 'err') + '">' +
+      (ok ? '✔ ' : '✘ ') + msg + (extra || '') + '</span>';
   }
+
   document.addEventListener('click', function (e) {
     var btn = e.target.closest('[data-test-api]');
-    if (!btn) { return; }
-    var api = target(btn);
-    if (!api) { alert('请先填写接口地址'); return; }
-    var next = box(btn);
-    if (next) { next.innerHTML = '<span class="muted small">测试中…</span>'; }
-    btn.disabled = true;
-    fetch('/admin/sites/test?api=' + encodeURIComponent(api))
-      .then(function (r) { return r.json(); })
-      .then(function (d) { render(next, d); })
-      .catch(function () { if (next) { next.innerHTML = '<span class="test-res err">请求失败</span>'; } })
-      .then(function () { btn.disabled = false; });
+    if (btn) {
+      var api = testTarget(btn);
+      if (!api) { alert('请先填写接口地址'); return; }
+      var next = testBox(btn);
+      if (next) { next.innerHTML = '<span class="muted small">测试中…</span>'; }
+      btn.disabled = true;
+      fetch('/admin/sites/test?api=' + encodeURIComponent(api))
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          var extra = d.ok ? ('　' + d.elapsed_ms + 'ms' + (d.samples && d.samples.length ? '　样例：' + d.samples.join('、') : '')) : '';
+          show(next, d.ok, d.msg, extra);
+        })
+        .catch(function () { show(next, false, '请求失败'); })
+        .then(function () { btn.disabled = false; });
+      return;
+    }
+
+    var pbtn = e.target.closest('[data-test-parse]');
+    if (pbtn) {
+      var papi = pbtn.dataset.testParse || '';
+      if (!papi) { alert('请先填写解析服务地址'); return; }
+      var pnext = testBox(pbtn);
+      if (pnext) { pnext.innerHTML = '<span class="muted small">正在用真实播放页试解析…</span>'; }
+      pbtn.disabled = true;
+      var q = '/admin/sites/parse-test?api=' + encodeURIComponent(papi) +
+              '&sign=' + encodeURIComponent(pbtn.dataset.sign || 'none') +
+              '&key=' + encodeURIComponent(pbtn.dataset.key || '');
+      fetch(q)
+        .then(function (r) { return r.json(); })
+        .then(function (d) { show(pnext, d.ok, d.msg); })
+        .catch(function () { show(pnext, false, '请求失败'); })
+        .then(function () { pbtn.disabled = false; });
+    }
   });
 })();
 </script>

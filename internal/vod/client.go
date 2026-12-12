@@ -75,14 +75,14 @@ func NewClient() *Client {
 
 // rawResp 采集站原始返回。
 type rawResp struct {
-	Code      int             `json:"code"`
-	Msg       string          `json:"msg"`
-	Page      json.Number     `json:"page"`
-	PageCount json.Number     `json:"pagecount"`
-	Total     json.Number     `json:"total"`
-	Limit     json.Number     `json:"limit"`
-	List      []rawVod        `json:"list"`
-	Class     []rawClass      `json:"class"`
+	Code      int         `json:"code"`
+	Msg       string      `json:"msg"`
+	Page      json.Number `json:"page"`
+	PageCount json.Number `json:"pagecount"`
+	Total     json.Number `json:"total"`
+	Limit     json.Number `json:"limit"`
+	List      []rawVod    `json:"list"`
+	Class     []rawClass  `json:"class"`
 }
 
 type rawClass struct {

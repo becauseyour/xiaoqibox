@@ -1,0 +1,78 @@
+{{define "content"}}
+{{if .OK}}<div class="alert ok">{{.OK}}</div>{{end}}
+{{if .Error}}<div class="alert err">{{.Error}}</div>{{end}}
+
+<div class="me-head">
+  <span class="avatar lg">{{initial .User.Username}}</span>
+  <div>
+    <h1>{{.User.Username}}</h1>
+    <p class="muted">
+      {{if .IsAdmin}}管理员{{else}}普通用户{{end}} ·
+      注册于 {{fmtDate .User.CreatedAt}} ·
+      上次登录 {{if .User.LastLoginAt}}{{fmtAgo .User.LastLoginAt}}{{else}}首次{{end}}
+    </p>
+  </div>
+</div>
+
+<section class="panel">
+  <h2>订阅地址</h2>
+  <p class="muted">在 OK影视 / TiviMate 等 App 里添加下面任一地址即可。地址含你的专属令牌，请勿外传。</p>
+  <div class="copy-row">
+    <label>直播订阅（M3U）</label>
+    <input readonly value="{{.Base}}/playlist.m3u?token={{.PlaylistToken}}" onclick="this.select()">
+  </div>
+  <div class="copy-row">
+    <label>影视接口（TVBox / OK影视 配置）</label>
+    <input readonly value="{{.Base}}/tvbox/config.json?token={{.PlaylistToken}}" onclick="this.select()">
+  </div>
+</section>
+
+<section class="panel">
+  <h2>修改密码</h2>
+  <form method="post" action="/me/password" class="form inline-form">
+    <label><span>原密码</span><input type="password" name="old" required autocomplete="current-password"></label>
+    <label><span>新密码</span><input type="password" name="new" required autocomplete="new-password"></label>
+    <label><span>确认新密码</span><input type="password" name="new2" required autocomplete="new-password"></label>
+    <button class="btn primary" type="submit">保存</button>
+  </form>
+</section>
+
+<section class="panel">
+  <h2>最近观看</h2>
+  {{if .History}}
+  <div class="hist-list">
+    {{range .History}}
+    <a class="hist-item" href="/play?site={{.Site | urlquery}}&id={{.VodID}}&line=0&ep={{.EpIndex}}">
+      <div class="hist-pic">
+        {{if .Pic}}<img src="{{.Pic}}" alt="" loading="lazy" referrerpolicy="no-referrer">{{else}}<div class="poster-ph">{{initial .VodName}}</div>{{end}}
+      </div>
+      <div class="hist-body">
+        <div class="hist-name">{{.VodName}}</div>
+        <div class="hist-sub">{{.EpName}} · {{fmtAgo .UpdatedAt}}</div>
+      </div>
+    </a>
+    {{end}}
+  </div>
+  {{else}}
+  <p class="muted">还没有观看记录。</p>
+  {{end}}
+</section>
+
+<section class="panel">
+  <h2>我的收藏（{{len .Favs}}）</h2>
+  {{if .Favs}}
+  <div class="grid compact">
+    {{range .Favs}}
+    <a class="card" href="/detail?site={{.Site | urlquery}}&id={{.VodID}}">
+      <div class="poster">
+        {{if .Pic}}<img src="{{.Pic}}" alt="" loading="lazy" referrerpolicy="no-referrer">{{else}}<div class="poster-ph">{{initial .VodName}}</div>{{end}}
+      </div>
+      <div class="card-title">{{.VodName}}</div>
+    </a>
+    {{end}}
+  </div>
+  {{else}}
+  <p class="muted">还没有收藏任何影片。</p>
+  {{end}}
+</section>
+{{end}}

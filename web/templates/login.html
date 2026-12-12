@@ -1,0 +1,28 @@
+{{define "content"}}
+<div class="auth-wrap">
+  <div class="auth-card">
+    <div class="auth-head">
+      <span class="brand-mark lg">七</span>
+      <h1>{{.SiteName}}</h1>
+      <p class="muted">登录后开始观影</p>
+    </div>
+    {{if .Error}}<div class="alert err">{{.Error}}</div>{{end}}
+    {{if .OK}}<div class="alert ok">{{.OK}}</div>{{end}}
+    <form method="post" action="/login" class="form">
+      <input type="hidden" name="next" value="{{.Next}}">
+      <label>
+        <span>用户名</span>
+        <input type="text" name="username" value="{{.Username}}" required autofocus autocomplete="username">
+      </label>
+      <label>
+        <span>密码</span>
+        <input type="password" name="password" required autocomplete="current-password">
+      </label>
+      <button class="btn primary block" type="submit">登 录</button>
+    </form>
+    <div class="auth-foot">
+      还没有账号？<a href="/register">用邀请码注册</a>
+    </div>
+  </div>
+</div>
+{{end}}

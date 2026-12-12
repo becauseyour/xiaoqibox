@@ -1,0 +1,47 @@
+{{define "content"}}
+<div class="chips">
+  {{range .Categories}}
+    <a class="chip {{if eq $.Cat .Key}}on{{end}}" href="/category?cat={{.Key}}">{{.Label}}</a>
+  {{end}}
+</div>
+
+{{if .Keyword}}
+  <div class="sec-head"><h2>「{{.Keyword}}」的搜索结果</h2><span class="muted">{{len .Items}} 条</span></div>
+{{else if .Cat}}
+  <div class="sec-head"><h2>
+    {{range .Categories}}{{if eq .Key $.Cat}}{{.Label}}{{end}}{{end}}
+  </h2><span class="muted">第 {{.Page}} 页</span></div>
+{{end}}
+
+{{if .Error}}<div class="alert err">{{.Error}}</div>{{end}}
+
+{{if .Items}}
+<div class="grid">
+  {{range .Items}}
+  <a class="card" href="/detail?site={{.Site | urlquery}}&id={{.Vod.ID}}">
+    <div class="poster">
+      {{if .Vod.Pic}}<img src="{{.Vod.Pic}}" alt="{{.Vod.Name}}" loading="lazy" referrerpolicy="no-referrer">{{else}}<div class="poster-ph">{{initial .Vod.Name}}</div>{{end}}
+      {{if .Vod.Remarks}}<span class="badge">{{.Vod.Remarks}}</span>{{end}}
+      <span class="site-tag">{{.Site}}</span>
+    </div>
+    <div class="card-title">{{.Vod.Name}}</div>
+    <div class="card-sub">{{.Vod.Year}}{{if .Vod.TypeName}} · {{.Vod.TypeName}}{{end}}</div>
+  </a>
+  {{end}}
+</div>
+
+{{if and .Cat (not .Keyword)}}
+<div class="pager">
+  {{if gt .Page 1}}<a class="btn" href="/category?cat={{.Cat}}&page={{sub .Page 1}}">上一页</a>{{end}}
+  <span class="muted">第 {{.Page}} 页</span>
+  <a class="btn" href="/category?cat={{.Cat}}&page={{add .Page 1}}">下一页</a>
+</div>
+{{end}}
+
+{{else}}
+<div class="empty">
+  {{if .Keyword}}<p>没有找到「{{.Keyword}}」相关的影片。</p><p class="muted">换个关键词试试，或换个资源站。</p>
+  {{else}}<p>这个分类暂时没有内容。</p>{{end}}
+</div>
+{{end}}
+{{end}}

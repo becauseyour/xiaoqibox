@@ -1,0 +1,58 @@
+{{define "content"}}
+<h1 class="page-title">邀请码</h1>
+
+{{if eq .Path "/admin/invites"}}{{end}}
+{{if .Error}}<div class="alert err">{{.Error}}</div>{{end}}
+
+<section class="panel">
+  <h2>生成新邀请码</h2>
+  <form method="post" action="/admin/invites/create" class="form inline-form">
+    <label><span>自定义码（可留空）</span><input type="text" name="code" placeholder="留空自动生成"></label>
+    <label><span>可用次数（0=不限）</span><input type="number" name="max_uses" value="1" min="0"></label>
+    <label><span>有效天数（0=永久）</span><input type="number" name="days" value="7" min="0"></label>
+    <button class="btn primary" type="submit">生成</button>
+  </form>
+  <p class="muted small">用户在注册页填入邀请码即可注册。停用或删除后立即失效。</p>
+</section>
+
+<section class="panel nopad">
+<table class="tbl">
+  <thead>
+    <tr><th>邀请码</th><th>已用/上限</th><th>有效期</th><th>状态</th><th>创建时间</th><th class="right">操作</th></tr>
+  </thead>
+  <tbody>
+  {{range .Invites}}
+    <tr>
+      <td><code class="code">{{.Code}}</code></td>
+      <td>{{.UsedCount}} / {{if gt .MaxUses 0}}{{.MaxUses}}{{else}}不限{{end}}</td>
+      <td>{{if gt .ExpiresAt 0}}{{fmtDate .ExpiresAt}}{{else}}永久{{end}}</td>
+      <td>
+        {{if eq .Status "active"}}
+          {{if .Usable}}<span class="tag ok">可用</span>{{else}}<span class="tag">已用尽</span>{{end}}
+        {{else}}<span class="tag bad">已停用</span>{{end}}
+      </td>
+      <td>{{fmtDate .CreatedAt}}</td>
+      <td class="right nowrap">
+        <form method="post" action="/admin/invites/toggle" class="inline">
+          <input type="hidden" name="id" value="{{.ID}}">
+          {{if eq .Status "active"}}
+            <input type="hidden" name="status" value="disabled">
+            <button class="btn tiny" type="submit">停用</button>
+          {{else}}
+            <input type="hidden" name="status" value="active">
+            <button class="btn tiny" type="submit">启用</button>
+          {{end}}
+        </form>
+        <form method="post" action="/admin/invites/delete" class="inline" onsubmit="return confirm('确定删除该邀请码？')">
+          <input type="hidden" name="id" value="{{.ID}}">
+          <button class="btn tiny danger" type="submit">删除</button>
+        </form>
+      </td>
+    </tr>
+  {{else}}
+    <tr><td colspan="6" class="muted">还没有邀请码，先在上面生成一个。</td></tr>
+  {{end}}
+  </tbody>
+</table>
+</section>
+{{end}}

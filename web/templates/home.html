@@ -1,0 +1,44 @@
+{{define "content"}}
+{{if .Announcement}}<div class="notice">{{.Announcement}}</div>{{end}}
+
+<section class="hero">
+  <div class="hero-text">
+    <h1>今天看点什么</h1>
+    <p class="muted">聚合 {{.SiteCount}} 个资源站，搜索一次全站找片</p>
+  </div>
+  <form class="search-big" action="/search" method="get">
+    <input type="search" name="wd" placeholder="输入片名，例如：庆余年" autocomplete="off">
+    <button class="btn primary" type="submit">搜索</button>
+  </form>
+</section>
+
+<div class="chips">
+  {{range .Categories}}
+    <a class="chip" href="/category?cat={{.Key}}">{{.Label}}</a>
+  {{end}}
+</div>
+
+{{if .Items}}
+<section>
+  <div class="sec-head"><h2>最新更新</h2><span class="muted">来自 {{.SiteCount}} 个资源站</span></div>
+  <div class="grid">
+    {{range .Items}}
+    <a class="card" href="/detail?site={{.Site | urlquery}}&id={{.Vod.ID}}">
+      <div class="poster">
+        {{if .Vod.Pic}}<img src="{{.Vod.Pic}}" alt="{{.Vod.Name}}" loading="lazy" referrerpolicy="no-referrer">{{else}}<div class="poster-ph">{{initial .Vod.Name}}</div>{{end}}
+        {{if .Vod.Remarks}}<span class="badge">{{.Vod.Remarks}}</span>{{end}}
+        {{if .Vod.Score}}<span class="score">{{.Vod.Score}}</span>{{end}}
+      </div>
+      <div class="card-title">{{.Vod.Name}}</div>
+      <div class="card-sub">{{.Vod.Year}}{{if .Vod.TypeName}} · {{.Vod.TypeName}}{{end}}</div>
+    </a>
+    {{end}}
+  </div>
+</section>
+{{else}}
+<div class="empty">
+  <p>暂时没有拉到内容。</p>
+  <p class="muted">可能资源站接口暂时不可用，稍后刷新，或到「管理 → 资源站」检查配置。</p>
+</div>
+{{end}}
+{{end}}

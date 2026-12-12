@@ -1,0 +1,62 @@
+{{define "content"}}
+<div class="live-head">
+  <div>
+    <h1>电视直播</h1>
+    <p class="muted">
+      {{.Stats.Unique}} 个频道 / {{.Stats.Channels}} 条线路 · {{.Stats.Groups}} 个分组 ·
+      {{if .Stats.LastSync}}更新于 {{fmtAgo .Stats.LastSync.Unix}}{{else}}尚未同步{{end}}
+      {{if .Stats.Testing}} · <span class="live-dot"></span> 测速中{{end}}
+    </p>
+  </div>
+  <div class="live-tools">
+    <input type="search" id="ch-filter" placeholder="搜索频道…" autocomplete="off">
+    <button class="btn ghost" id="toggle-side">分组</button>
+  </div>
+</div>
+
+{{if .Stats.LastError}}<div class="alert err">最近一次同步失败：{{.Stats.LastError}}</div>{{end}}
+
+<div class="live-layout">
+  <aside class="live-side" id="live-side">
+    <button class="group-item on" data-group="__all">全部 <b>{{.Stats.Channels}}</b></button>
+    {{range .Groups}}
+      <button class="group-item" data-group="{{.Name}}">{{.Name}} <b>{{len .Channels}}</b></button>
+    {{end}}
+  </aside>
+
+  <section class="live-main">
+    {{if .Groups}}
+    <div class="ch-grid" id="ch-grid">
+      {{range .Groups}}
+        {{$g := .Name}}
+        {{range .Channels}}
+        <button class="ch-item" data-group="{{$g}}" data-url="{{.URL}}" data-name="{{.Name}}">
+          <span class="ch-name">{{.Name}}</span>
+          <span class="ch-meta">{{$g}}{{if .Latency}} · {{.Latency}}ms{{end}}</span>
+        </button>
+        {{end}}
+      {{end}}
+    </div>
+    {{else}}
+    <div class="empty">
+      <p>还没有直播频道。</p>
+      <p class="muted">首次部署需要拉取源，通常十几秒内完成。稍后刷新本页；若长时间为空，请到「管理 → 直播源」查看同步状态。</p>
+    </div>
+    {{end}}
+  </section>
+</div>
+
+<div class="modal hide" id="live-modal">
+  <div class="modal-box">
+    <div class="modal-head">
+      <h3 id="live-title">频道</h3>
+      <button class="icon-btn" id="live-close">✕</button>
+    </div>
+    <video id="live-video" controls playsinline autoplay></video>
+    <div class="modal-foot"><span id="live-hint" class="muted"></span></div>
+  </div>
+</div>
+
+<script src="/static/hls.js"></script>
+<script src="/static/live.js"></script>
+{{end}}

@@ -1,0 +1,285 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/becauseyour/xiaoqibox/internal/vod"
+)
+
+func (s *Server) handleHome(c *Ctx) {
+	ctx, cancel := context.WithTimeout(c.R.Context(), 13*time.Second)
+	defer cancel()
+
+	sites := s.siteRefs()
+	items := s.vods.Home(ctx, sites, 20)
+
+	data := map[string]any{
+		"Items":        items,
+		"SiteCount":    len(sites),
+		"Categories":   vod.Categories,
+		"Announcement": s.st.Setting("announcement", ""),
+	}
+	s.render(c, "home", data)
+}
+
+func (s *Server) handleSearch(c *Ctx) {
+	wd := c.Query("wd")
+	data := map[string]any{"Keyword": wd}
+	if strings.TrimSpace(wd) == "" {
+		s.render(c, "search", data)
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.R.Context(), 14*time.Second)
+	defer cancel()
+	data["Items"] = s.vods.Search(ctx, s.siteRefs(), wd)
+	s.render(c, "search", data)
+}
+
+func (s *Server) handleCategory(c *Ctx) {
+	cat := c.Query("cat")
+	page := 1
+	if n, err := strconv.Atoi(c.Query("page")); err == nil && n > 0 && n < 200 {
+		page = n
+	}
+	ctx, cancel := context.WithTimeout(c.R.Context(), 16*time.Second)
+	defer cancel()
+
+	data := map[string]any{
+		"Cat":        cat,
+		"Page":       page,
+		"Categories": vod.Categories,
+	}
+	data["Items"] = s.vods.Category(ctx, s.siteRefs(), cat, page)
+	s.render(c, "search", data)
+}
+
+func (s *Server) handleDetail(c *Ctx) {
+	site := c.Query("site")
+	id := c.Query("id")
+	ref, err := s.st.SiteByName(site)
+	if err != nil {
+		s.renderError(c.W, c.R, http.StatusNotFound, "资源站不存在")
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.R.Context(), 14*time.Second)
+	defer cancel()
+	v, derr := s.vods.Client.Detail(ctx, ref.API, id)
+	if derr != nil || v == nil {
+		s.renderError(c.W, c.R, http.StatusNotFound, "未找到该影片："+errText(derr))
+		return
+	}
+	r := struct {
+		v   *vod.Vod
+		err error
+	}{v, derr}
+	_ = r
+
+	hist, _ := s.st.GetHistory(c.User.ID, site, id)
+	data := map[string]any{
+		"Vod":        v,
+		"Site":       site,
+		"Favorite":   s.st.IsFavorite(c.User.ID, site, id),
+		"History":    hist,
+		"Categories": vod.Categories,
+	}
+	s.render(c, "detail", data)
+}
+
+func errText(err error) string {
+	if err == nil {
+		return "未知错误"
+	}
+	return err.Error()
+}
+
+func (s *Server) handlePlay(c *Ctx) {
+	site := c.Query("site")
+	id := c.Query("id")
+	lineIdx := 0
+	epIdx := 0
+	if n, err := strconv.Atoi(c.Query("line")); err == nil && n >= 0 {
+		lineIdx = n
+	}
+	if n, err := strconv.Atoi(c.Query("ep")); err == nil && n >= 0 {
+		epIdx = n
+	}
+	ref, err := s.st.SiteByName(site)
+	if err != nil {
+		s.renderError(c.W, c.R, http.StatusNotFound, "资源站不存在")
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.R.Context(), 14*time.Second)
+	defer cancel()
+	v, _ := s.vods.Client.Detail(ctx, ref.API, id)
+	if v == nil || len(v.Lines) == 0 {
+		s.renderError(c.W, c.R, http.StatusNotFound, "该影片暂无可用播放地址")
+		return
+	}
+	if lineIdx >= len(v.Lines) {
+		lineIdx = 0
+	}
+	line := v.Lines[lineIdx]
+	if len(line.Episodes) == 0 {
+		s.renderError(c.W, c.R, http.StatusNotFound, "该线路暂无剧集")
+		return
+	}
+	if epIdx >= len(line.Episodes) {
+		epIdx = 0
+	}
+
+	hist, _ := s.st.GetHistory(c.User.ID, site, id)
+	resume := 0.0
+	if hist != nil && hist.EpIndex == epIdx {
+		resume = hist.Position
+	}
+
+	data := map[string]any{
+		"Vod":     v,
+		"Site":    site,
+		"LineIdx": lineIdx,
+		"EpIdx":   epIdx,
+		"Line":    line,
+		"Episode": line.Episodes[epIdx],
+		"Resume":  resume,
+	}
+	s.render(c, "play", data)
+}
+
+func (s *Server) handleLive(c *Ctx) {
+	groups := s.live.Groups()
+	stats := s.live.Stats()
+	data := map[string]any{
+		"Groups": groups,
+		"Stats":  stats,
+		"Base":   s.PublicBase(),
+	}
+	s.render(c, "live", data)
+}
+
+func (s *Server) handleMe(c *Ctx) {
+	hist, _ := s.st.ListHistory(c.User.ID, 60)
+	favs, _ := s.st.ListFavorites(c.User.ID, 200)
+	okMsg, errMsg := "", ""
+	switch c.Query("ok") {
+	case "pwd":
+		okMsg = "密码已更新"
+	}
+	switch c.Query("err") {
+	case "old":
+		errMsg = "原密码不正确"
+	case "weak":
+		errMsg = "新密码至少 6 位且两次输入一致"
+	case "fail":
+		errMsg = "修改失败，请重试"
+	}
+	data := map[string]any{
+		"History":       hist,
+		"Favs":          favs,
+		"OK":            okMsg,
+		"Error":         errMsg,
+		"Base":          s.PublicBase(),
+		"PlaylistToken": s.playlistToken(c.User.ID),
+	}
+	s.render(c, "me", data)
+}
+
+func (s *Server) handleFavorite(c *Ctx) {
+	site := c.Form("site")
+	id := c.Form("id")
+	name := c.Form("name")
+	pic := c.Form("pic")
+	if site == "" || id == "" {
+		writeJSON(c, 400, map[string]any{"ok": false, "msg": "参数缺失"})
+		return
+	}
+	if s.st.IsFavorite(c.User.ID, site, id) {
+		_ = s.st.RemoveFavorite(c.User.ID, site, id)
+		writeJSON(c, 200, map[string]any{"ok": true, "fav": false})
+		return
+	}
+	_ = s.st.AddFavorite(c.User.ID, site, id, name, pic)
+	writeJSON(c, 200, map[string]any{"ok": true, "fav": true})
+}
+
+func (s *Server) handleSaveHistory(c *Ctx) {
+	var body struct {
+		Site     string  `json:"site"`
+		ID       string  `json:"id"`
+		Name     string  `json:"name"`
+		Pic      string  `json:"pic"`
+		EpName   string  `json:"ep_name"`
+		EpIndex  int     `json:"ep_index"`
+		Position float64 `json:"position"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(c.W, c.R.Body, 1<<16)).Decode(&body); err != nil {
+		writeJSON(c, 400, map[string]any{"ok": false})
+		return
+	}
+	if body.Site == "" || body.ID == "" {
+		writeJSON(c, 400, map[string]any{"ok": false})
+		return
+	}
+	if body.Position < 0 {
+		body.Position = 0
+	}
+	_ = s.st.UpsertHistory(c.User.ID, body.Site, body.ID, body.Name, body.Pic,
+		body.EpName, body.EpIndex, body.Position)
+	writeJSON(c, 200, map[string]any{"ok": true})
+}
+
+// handleResolve 把采集站播放地址解析为可直接播放的地址。
+func (s *Server) handleResolve(c *Ctx) {
+	site := c.Query("site")
+	id := c.Query("id")
+	lineIdx, _ := strconv.Atoi(c.Query("line"))
+	epIdx, _ := strconv.Atoi(c.Query("ep"))
+
+	ref, err := s.st.SiteByName(site)
+	if err != nil {
+		writeJSON(c, 404, map[string]any{"ok": false, "msg": "资源站不存在"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.R.Context(), 22*time.Second)
+	defer cancel()
+	v, derr := s.vods.Client.Detail(ctx, ref.API, id)
+	if derr != nil || v == nil {
+		writeJSON(c, 502, map[string]any{"ok": false, "msg": "获取详情失败"})
+		return
+	}
+	if lineIdx < 0 || lineIdx >= len(v.Lines) {
+		writeJSON(c, 400, map[string]any{"ok": false, "msg": "线路不存在"})
+		return
+	}
+	eps := v.Lines[lineIdx].Episodes
+	if epIdx < 0 || epIdx >= len(eps) {
+		writeJSON(c, 400, map[string]any{"ok": false, "msg": "剧集不存在"})
+		return
+	}
+	raw := eps[epIdx].URL
+	playURL, err := s.vods.Client.ResolvePlayWithContext(ctx, raw)
+	if err != nil {
+		writeJSON(c, 502, map[string]any{
+			"ok": false, "msg": "解析播放地址失败：" + err.Error(), "raw": raw,
+		})
+		return
+	}
+	// 不记录历史，历史由前端在真正开始播放后写入
+	writeJSON(c, 200, map[string]any{
+		"ok": true, "url": playURL, "name": eps[epIdx].Name,
+	})
+}
+
+func (s *Server) handleLiveGroups(c *Ctx) {
+	writeJSON(c, 200, map[string]any{"ok": true, "groups": s.live.Groups()})
+}
+
+func writeJSON(c *Ctx, code int, v any) {
+	c.W.Header().Set("Content-Type", "application/json; charset=utf-8")
+	c.W.WriteHeader(code)
+	_ = json.NewEncoder(c.W).Encode(v)
+}

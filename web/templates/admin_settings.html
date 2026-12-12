@@ -1,0 +1,38 @@
+{{define "content"}}
+<h1 class="page-title">站点设置</h1>
+
+{{if .OK}}<div class="alert ok">已保存</div>{{end}}
+
+<section class="panel">
+  <form method="post" action="/admin/settings/save" class="form">
+    <label><span>站点名称</span><input type="text" name="site_name" value="{{.SiteName}}" required></label>
+    <label><span>首页公告（可留空）</span><textarea name="announcement" rows="3" placeholder="例如：服务器每晚 3 点维护">{{.Announcement}}</textarea></label>
+    <label class="chk"><input type="checkbox" name="allow_register" value="1" {{if .AllowReg}}checked{{end}}> 允许新用户注册（仍需邀请码）</label>
+    <button class="btn primary" type="submit">保存设置</button>
+  </form>
+</section>
+
+<section class="panel">
+  <h2>我的订阅地址</h2>
+  <p class="muted">把下面地址填进 OK影视 / TiviMate。地址含你的专属令牌，等同于账号凭证，请勿外传。</p>
+  <div class="copy-row">
+    <label>直播订阅</label>
+    <input readonly value="{{.Base}}/playlist.m3u?token={{.PublicToken}}" onclick="this.select()">
+  </div>
+  <div class="copy-row">
+    <label>影视配置</label>
+    <input readonly value="{{.Base}}/tvbox/config.json?token={{.PublicToken}}" onclick="this.select()">
+  </div>
+  <p class="muted small">若地址显示 127.0.0.1，说明未探测到公网 IP。启动容器时加 <code>-e XQ_PUBLIC_BASE=http://你的公网IP:7812</code> 即可。</p>
+</section>
+
+<section class="panel">
+  <h2>运行信息</h2>
+  <table class="tbl">
+    <tr><th>当前管理员</th><td>{{.AdminUser}}</td></tr>
+    <tr><th>对外基址</th><td class="mono">{{.Base}}</td></tr>
+    <tr><th>数据目录</th><td class="mono">/app/data</td></tr>
+  </table>
+  <p class="muted small">数据库与直播缓存都在数据目录内，挂载卷即可持久化。备份时直接复制该目录。</p>
+</section>
+{{end}}

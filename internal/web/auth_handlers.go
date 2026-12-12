@@ -1,0 +1,195 @@
+package web
+
+import (
+	"errors"
+	"net/http"
+	"regexp"
+	"strings"
+
+	"github.com/becauseyour/xiaoqibox/internal/auth"
+	"github.com/becauseyour/xiaoqibox/internal/store"
+)
+
+var reUsername = regexp.MustCompile(`^[a-zA-Z0-9_]{3,20}$`)
+
+func (s *Server) handleHealth(c *Ctx) {
+	c.W.Header().Set("Content-Type", "application/json")
+	c.W.Write([]byte(`{"status":"ok"}`))
+}
+
+func (s *Server) handleStatic(c *Ctx) {
+	s.static.ServeHTTP(c.W, c.R)
+}
+
+func (s *Server) handleLoginPage(c *Ctx) {
+	if u := s.userFromRequest(c.R); u != nil && !u.IsBanned() {
+		http.Redirect(c.W, c.R, "/", http.StatusFound)
+		return
+	}
+	data := map[string]any{
+		"Next": c.Query("next"),
+	}
+	switch c.Query("err") {
+	case "banned":
+		data["Error"] = "该账号已被封禁，请联系管理员"
+	case "invalid":
+		data["Error"] = "登录已失效，请重新登录"
+	}
+	if c.Query("ok") == "registered" {
+		data["OK"] = "注册成功，请登录"
+	}
+	s.render(c, "login", data)
+}
+
+func (s *Server) handleLoginPost(c *Ctx) {
+	ip := c.IP()
+	if s.loginGuard.blocked(ip) {
+		s.render(c, "login", map[string]any{"Error": "尝试次数过多，请 10 分钟后再试"})
+		return
+	}
+	username := c.Form("username")
+	password := c.Form("password")
+	next := c.Form("next")
+	if next == "" {
+		next = "/"
+	}
+	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
+		next = "/"
+	}
+
+	u, err := s.st.UserByName(username)
+	if err != nil || !auth.CheckPassword(u.PasswordHash, password) {
+		s.loginGuard.fail(ip)
+		_ = s.st.AddLoginLog(0, username, ip, c.R.UserAgent(), false)
+		s.render(c, "login", map[string]any{
+			"Error":    "用户名或密码错误",
+			"Username": username,
+			"Next":     next,
+		})
+		return
+	}
+	if u.IsBanned() {
+		_ = s.st.AddLoginLog(u.ID, username, ip, c.R.UserAgent(), false)
+		s.render(c, "login", map[string]any{
+			"Error":    "该账号已被封禁，请联系管理员",
+			"Username": username,
+		})
+		return
+	}
+	s.loginGuard.reset(ip)
+	_ = s.st.TouchLogin(u.ID, ip)
+	_ = s.st.AddLoginLog(u.ID, username, ip, c.R.UserAgent(), true)
+	s.setSession(c.W, u.ID)
+	http.Redirect(c.W, c.R, next, http.StatusFound)
+}
+
+func (s *Server) handleRegisterPage(c *Ctx) {
+	data := map[string]any{
+		"InviteCode": c.Query("code"),
+	}
+	s.render(c, "register", data)
+}
+
+func (s *Server) handleRegisterPost(c *Ctx) {
+	username := c.Form("username")
+	password := c.Form("password")
+	password2 := c.Form("password2")
+	code := c.Form("invite")
+
+	fail := func(msg string) {
+		s.render(c, "register", map[string]any{
+			"Error":      msg,
+			"Username":   username,
+			"InviteCode": code,
+		})
+	}
+
+	if !reUsername.MatchString(username) {
+		fail("用户名需为 3-20 位字母、数字或下划线")
+		return
+	}
+	if len(password) < 6 {
+		fail("密码至少 6 位")
+		return
+	}
+	if password != password2 {
+		fail("两次输入的密码不一致")
+		return
+	}
+	if strings.TrimSpace(code) == "" {
+		fail("请输入邀请码")
+		return
+	}
+	if s.st.Setting("allow_register", "1") != "1" {
+		fail("当前未开放注册，请联系管理员")
+		return
+	}
+
+	// 邀请码是否可用（预先校验，给出准确提示）
+	inv, err := s.st.InviteByCode(code)
+	if err != nil {
+		fail("邀请码无效")
+		return
+	}
+	if !inv.Usable() {
+		fail("邀请码已停用、已过期或已达使用上限")
+		return
+	}
+
+	if _, err := s.st.UserByName(username); err == nil {
+		fail("该用户名已被占用")
+		return
+	} else if !errors.Is(err, store.ErrNotFound) {
+		fail("数据库繁忙，请稍后重试")
+		return
+	}
+
+	if err := s.st.ConsumeInvite(code); err != nil {
+		fail(err.Error())
+		return
+	}
+
+	hash, err := auth.HashPassword(password)
+	if err != nil {
+		fail("密码处理失败")
+		return
+	}
+	u, err := s.st.CreateUser(username, hash, store.RoleUser, code)
+	if err != nil {
+		fail("注册失败，请稍后重试")
+		return
+	}
+	_ = s.st.AddLoginLog(u.ID, username, c.IP(), c.R.UserAgent(), true)
+	s.setSession(c.W, u.ID)
+	http.Redirect(c.W, c.R, "/", http.StatusFound)
+}
+
+func (s *Server) handleLogout(c *Ctx) {
+	s.clearSession(c.W)
+	http.Redirect(c.W, c.R, "/login", http.StatusFound)
+}
+
+// handleChangePassword 用户自己改密码。
+func (s *Server) handleChangePassword(c *Ctx) {
+	old := c.Form("old")
+	np := c.Form("new")
+	np2 := c.Form("new2")
+	if !auth.CheckPassword(c.User.PasswordHash, old) {
+		http.Redirect(c.W, c.R, "/me?err=old", http.StatusFound)
+		return
+	}
+	if len(np) < 6 || np != np2 {
+		http.Redirect(c.W, c.R, "/me?err=weak", http.StatusFound)
+		return
+	}
+	hash, err := auth.HashPassword(np)
+	if err != nil {
+		http.Redirect(c.W, c.R, "/me?err=fail", http.StatusFound)
+		return
+	}
+	if err := s.st.SetUserPassword(c.User.ID, hash); err != nil {
+		http.Redirect(c.W, c.R, "/me?err=fail", http.StatusFound)
+		return
+	}
+	http.Redirect(c.W, c.R, "/me?ok=pwd", http.StatusFound)
+}

@@ -1,0 +1,77 @@
+{{define "content"}}
+<h1 class="page-title">直播源</h1>
+
+<section class="panel">
+  <h2>同步状态</h2>
+  <div class="stat-grid">
+    <div class="stat"><span class="stat-num">{{.Stats.Channels}}</span><span class="stat-label">线路总数</span></div>
+    <div class="stat"><span class="stat-num">{{.Stats.Unique}}</span><span class="stat-label">频道数</span></div>
+    <div class="stat"><span class="stat-num">{{.Stats.Groups}}</span><span class="stat-label">分组</span></div>
+    <div class="stat"><span class="stat-num">{{.Stats.TestedOK}}</span><span class="stat-label">测速可播</span></div>
+  </div>
+  <table class="tbl mt">
+    <tr><th>上次同步</th><td>{{if .Stats.LastSync}}{{fmtTime .Stats.LastSync.Unix}}{{else}}-{{end}}</td>
+        <th>模式</th><td>{{defaultStr .Stats.LastMode "-"}}</td></tr>
+    <tr><th>成功源</th><td>{{.Stats.Succeeded}}</td><th>测速</th><td>{{if .Stats.SpeedTest}}开启{{else}}关闭{{end}}{{if .Stats.Testing}}（进行中）{{end}}</td></tr>
+  </table>
+  {{if .Stats.LastError}}<div class="alert err mt">最近错误：{{.Stats.LastError}}</div>{{end}}
+  <form method="post" action="/admin/live/sync" class="mt">
+    <button class="btn primary" type="submit">立即重新拉取</button>
+    <span class="muted small">在后台执行，约十几秒到一分钟，完成后刷新本页查看</span>
+  </form>
+</section>
+
+<section class="panel">
+  <h2>添加直播源</h2>
+  <form method="post" action="/admin/live/add" class="form inline-form">
+    <label><span>名称</span><input type="text" name="name" placeholder="如：自建源" required></label>
+    <label class="grow"><span>M3U 地址</span><input type="url" name="url" placeholder="https://example.com/live.m3u" required></label>
+    <button class="btn primary" type="submit">添加</button>
+  </form>
+  <p class="muted small">支持 M3U 与 TXT（<code>分组,#genre#</code> 格式）。分组会按源里的 <code>group-title</code> 自动归类。</p>
+</section>
+
+<section class="panel nopad">
+<table class="tbl">
+  <thead><tr><th>名称</th><th>地址</th><th>类型</th><th>状态</th><th class="right">操作</th></tr></thead>
+  <tbody>
+  {{range .Sources}}
+    <tr>
+      <td><b>{{.Name}}</b></td>
+      <td class="mono muted ellipsis" title="{{.URL}}">{{.URL}}</td>
+      <td>{{if .Builtin}}<span class="tag gold">内置</span>{{else}}<span class="tag">自定义</span>{{end}}</td>
+      <td>{{if .Enabled}}<span class="tag ok">启用</span>{{else}}<span class="tag">停用</span>{{end}}</td>
+      <td class="right nowrap">
+        <form method="post" action="/admin/live/toggle" class="inline">
+          <input type="hidden" name="id" value="{{.ID}}">
+          {{if .Enabled}}
+            <input type="hidden" name="enabled" value="0">
+            <button class="btn tiny" type="submit">停用</button>
+          {{else}}
+            <input type="hidden" name="enabled" value="1">
+            <button class="btn tiny" type="submit">启用</button>
+          {{end}}
+        </form>
+        {{if not .Builtin}}
+        <form method="post" action="/admin/live/delete" class="inline" onsubmit="return confirm('删除直播源 {{.Name}}？')">
+          <input type="hidden" name="id" value="{{.ID}}">
+          <button class="btn tiny danger" type="submit">删除</button>
+        </form>
+        {{else}}
+        <span class="muted small">内置源不可删除，可停用</span>
+        {{end}}
+      </td>
+    </tr>
+  {{else}}
+    <tr><td colspan="5" class="muted">还没有直播源。</td></tr>
+  {{end}}
+  </tbody>
+</table>
+</section>
+
+<section class="panel">
+  <h2>播放列表地址</h2>
+  <p class="muted">账号的专属订阅地址请到「我的」页面查看（每个用户一个令牌）。当前站点基址：</p>
+  <div class="copy-row"><input readonly value="{{.Base}}/playlist.m3u?token=…" onclick="this.select()"></div>
+</section>
+{{end}}

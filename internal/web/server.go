@@ -1,0 +1,500 @@
+package web
+
+import (
+	"context"
+	"embed"
+	"errors"
+	"fmt"
+	"html/template"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/becauseyour/xiaoqibox/internal/auth"
+	"github.com/becauseyour/xiaoqibox/internal/config"
+	"github.com/becauseyour/xiaoqibox/internal/live"
+	"github.com/becauseyour/xiaoqibox/internal/store"
+	"github.com/becauseyour/xiaoqibox/internal/vod"
+)
+
+// Server HTTP 服务。
+type Server struct {
+	cfg   *config.Config
+	st    *store.Store
+	auth  *auth.Manager
+	vods  *vod.Aggregator
+	live  *live.Manager
+	pages map[string]*template.Template
+	fsys  fs.FS
+	static http.Handler
+
+	baseIP   string
+	baseOnce sync.Once
+
+	loginGuard *guard
+}
+
+type ctxKey string
+
+const userKey ctxKey = "user"
+
+// New 创建服务。
+func New(cfg *config.Config, st *store.Store, am *auth.Manager, lm *live.Manager, assets embed.FS) (*Server, error) {
+	sub, err := fs.Sub(assets, "web")
+	if err != nil {
+		return nil, err
+	}
+	staticFS, err := fs.Sub(sub, "static")
+	if err != nil {
+		return nil, err
+	}
+	s := &Server{
+		cfg:    cfg,
+		st:     st,
+		auth:   am,
+		vods:   vod.NewAggregator(),
+		live:   lm,
+		fsys:   sub,
+		static: http.StripPrefix("/static/", http.FileServer(http.FS(staticFS))),
+		pages:  map[string]*template.Template{},
+		loginGuard: &guard{
+			fails: map[string]*failInfo{},
+		},
+	}
+	if err := s.loadTemplates(); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+var pageList = []string{
+	"login", "register", "home", "search", "detail", "play", "live", "me", "error",
+}
+
+var adminPageList = []string{
+	"admin_dashboard", "admin_users", "admin_invites", "admin_sites",
+	"admin_live", "admin_settings", "admin_logs",
+}
+
+func (s *Server) loadTemplates() error {
+	funcs := templateFuncs()
+	for _, p := range pageList {
+		t, err := template.New("base").Funcs(funcs).ParseFS(s.fsys,
+			"templates/base.html", "templates/"+p+".html")
+		if err != nil {
+			return fmt.Errorf("加载模板 %s 失败: %w", p, err)
+		}
+		s.pages[p] = t
+	}
+	for _, p := range adminPageList {
+		t, err := template.New("base").Funcs(funcs).ParseFS(s.fsys,
+			"templates/admin_base.html", "templates/"+p+".html")
+		if err != nil {
+			return fmt.Errorf("加载模板 %s 失败: %w", p, err)
+		}
+		s.pages[p] = t
+	}
+	return nil
+}
+
+// ---------- 路由 ----------
+
+type handler func(*Ctx)
+
+// Ctx 请求上下文。
+type Ctx struct {
+	W      http.ResponseWriter
+	R      *http.Request
+	User   *store.User
+	params map[string]string
+}
+
+// Query 取查询参数。
+func (c *Ctx) Query(k string) string { return c.R.URL.Query().Get(k) }
+
+// Form 取表单值。
+func (c *Ctx) Form(k string) string { return strings.TrimSpace(c.R.FormValue(k)) }
+
+// IP 客户端 IP。
+func (c *Ctx) IP() string {
+	if v := c.R.Header.Get("X-Forwarded-For"); v != "" {
+		if i := strings.IndexByte(v, ','); i > 0 {
+			return strings.TrimSpace(v[:i])
+		}
+		return strings.TrimSpace(v)
+	}
+	if v := c.R.Header.Get("X-Real-IP"); v != "" {
+		return v
+	}
+	host, _, err := net.SplitHostPort(c.R.RemoteAddr)
+	if err != nil {
+		return c.R.RemoteAddr
+	}
+	return host
+}
+
+type route struct {
+	method  string
+	pattern string
+	prefix  bool
+	h       handler
+	auth    bool // 需要登录
+	admin   bool // 需要管理员
+}
+
+// Handler 构建 http.Handler。
+func (s *Server) Handler() http.Handler {
+	routes := []route{
+		// 公开
+		{method: "GET", pattern: "/login", h: s.handleLoginPage},
+		{method: "POST", pattern: "/login", h: s.handleLoginPost},
+		{method: "GET", pattern: "/register", h: s.handleRegisterPage},
+		{method: "POST", pattern: "/register", h: s.handleRegisterPost},
+		{method: "GET", pattern: "/logout", h: s.handleLogout},
+		{method: "GET", pattern: "/health", h: s.handleHealth},
+		{method: "GET", pattern: "/static/", prefix: true, h: s.handleStatic},
+
+		// 播放列表：给 OK影视/TiviMate 订阅用，带 token 校验
+		{method: "GET", pattern: "/playlist.m3u", h: s.handlePlaylist},
+		{method: "GET", pattern: "/tvbox/config.json", h: s.handleTVBoxConfig},
+		{method: "GET", pattern: "/tvbox/api", h: s.handleTVBoxAPI},
+
+		// 用户端
+		{method: "GET", pattern: "/", h: s.handleHome, auth: true},
+		{method: "GET", pattern: "/search", h: s.handleSearch, auth: true},
+		{method: "GET", pattern: "/category", h: s.handleCategory, auth: true},
+		{method: "GET", pattern: "/detail", h: s.handleDetail, auth: true},
+		{method: "GET", pattern: "/play", h: s.handlePlay, auth: true},
+		{method: "GET", pattern: "/live", h: s.handleLive, auth: true},
+		{method: "GET", pattern: "/me", h: s.handleMe, auth: true},
+		{method: "POST", pattern: "/api/favorite", h: s.handleFavorite, auth: true},
+		{method: "POST", pattern: "/api/history", h: s.handleSaveHistory, auth: true},
+		{method: "GET", pattern: "/api/resolve", h: s.handleResolve, auth: true},
+		{method: "GET", pattern: "/api/live/groups", h: s.handleLiveGroups, auth: true},
+		{method: "POST", pattern: "/me/password", h: s.handleChangePassword, auth: true},
+
+		// 管理端
+		{method: "GET", pattern: "/admin", h: s.handleAdminDashboard, auth: true, admin: true},
+		{method: "GET", pattern: "/admin/users", h: s.handleAdminUsers, auth: true, admin: true},
+		{method: "POST", pattern: "/admin/users/status", h: s.handleAdminUserStatus, auth: true, admin: true},
+		{method: "POST", pattern: "/admin/users/role", h: s.handleAdminUserRole, auth: true, admin: true},
+		{method: "POST", pattern: "/admin/users/delete", h: s.handleAdminUserDelete, auth: true, admin: true},
+		{method: "POST", pattern: "/admin/users/password", h: s.handleAdminUserPassword, auth: true, admin: true},
+		{method: "GET", pattern: "/admin/invites", h: s.handleAdminInvites, auth: true, admin: true},
+		{method: "POST", pattern: "/admin/invites/create", h: s.handleAdminInviteCreate, auth: true, admin: true},
+		{method: "POST", pattern: "/admin/invites/toggle", h: s.handleAdminInviteToggle, auth: true, admin: true},
+		{method: "POST", pattern: "/admin/invites/delete", h: s.handleAdminInviteDelete, auth: true, admin: true},
+		{method: "GET", pattern: "/admin/sites", h: s.handleAdminSites, auth: true, admin: true},
+		{method: "POST", pattern: "/admin/sites/save", h: s.handleAdminSiteSave, auth: true, admin: true},
+		{method: "POST", pattern: "/admin/sites/delete", h: s.handleAdminSiteDelete, auth: true, admin: true},
+		{method: "GET", pattern: "/admin/live", h: s.handleAdminLive, auth: true, admin: true},
+		{method: "POST", pattern: "/admin/live/add", h: s.handleAdminLiveAdd, auth: true, admin: true},
+		{method: "POST", pattern: "/admin/live/toggle", h: s.handleAdminLiveToggle, auth: true, admin: true},
+		{method: "POST", pattern: "/admin/live/delete", h: s.handleAdminLiveDelete, auth: true, admin: true},
+		{method: "POST", pattern: "/admin/live/sync", h: s.handleAdminLiveSync, auth: true, admin: true},
+		{method: "GET", pattern: "/admin/logs", h: s.handleAdminLogs, auth: true, admin: true},
+		{method: "GET", pattern: "/admin/settings", h: s.handleAdminSettings, auth: true, admin: true},
+		{method: "POST", pattern: "/admin/settings/save", h: s.handleAdminSettingsSave, auth: true, admin: true},
+	}
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 基础安全头
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+		w.Header().Set("Referrer-Policy", "same-origin")
+
+		path := r.URL.Path
+		var matched *route
+		for i := range routes {
+			rt := &routes[i]
+			if rt.method != r.Method && rt.method != "*" {
+				continue
+			}
+			if rt.prefix {
+				if strings.HasPrefix(path, rt.pattern) {
+					matched = rt
+					break
+				}
+				continue
+			}
+			if path == rt.pattern {
+				matched = rt
+				break
+			}
+		}
+		if matched == nil {
+			// 未命中：已登录给 404 页面，未登录回登录页
+			if u := s.userFromRequest(r); u != nil {
+				s.renderError(w, r, http.StatusNotFound, "页面不存在")
+			} else {
+				http.Redirect(w, r, "/login", http.StatusFound)
+			}
+			return
+		}
+
+		c := &Ctx{W: w, R: r, params: map[string]string{}}
+		c.User = s.userFromRequest(r)
+
+		if matched.auth {
+			if c.User == nil {
+				http.Redirect(w, r, "/login?next="+urlQueryEscape(path), http.StatusFound)
+				return
+			}
+			if c.User.IsBanned() {
+				s.clearSession(w)
+				http.Redirect(w, r, "/login?err=banned", http.StatusFound)
+				return
+			}
+			// 每次请求校验用户仍存在（被删号立即失效）
+			fresh, err := s.st.UserByID(c.User.ID)
+			if err != nil || fresh.IsBanned() {
+				s.clearSession(w)
+				http.Redirect(w, r, "/login?err=invalid", http.StatusFound)
+				return
+			}
+			c.User = fresh
+		}
+		if matched.admin && !c.User.IsAdmin() {
+			s.renderError(w, r, http.StatusForbidden, "需要管理员权限")
+			return
+		}
+
+		defer func() {
+			if rec := recover(); rec != nil {
+				log.Printf("[web] panic %s %s: %v", r.Method, r.URL.Path, rec)
+				s.renderError(w, r, http.StatusInternalServerError, "服务异常，请稍后重试")
+			}
+		}()
+		matched.h(c)
+	})
+}
+
+func urlQueryEscape(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "%", "%25"), "&", "%26")
+}
+
+// ---------- 会话 ----------
+
+const cookieName = "xq_session"
+
+func (s *Server) userFromRequest(r *http.Request) *store.User {
+	c, err := r.Cookie(cookieName)
+	if err != nil || c.Value == "" {
+		return nil
+	}
+	uid, ok := s.auth.Verify(c.Value)
+	if !ok {
+		return nil
+	}
+	u, err := s.st.UserByID(uid)
+	if err != nil {
+		return nil
+	}
+	return u
+}
+
+func (s *Server) setSession(w http.ResponseWriter, uid int64) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     cookieName,
+		Value:    s.auth.Sign(uid),
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   int(s.auth.TTL().Seconds()),
+	})
+}
+
+func (s *Server) clearSession(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name: cookieName, Value: "", Path: "/", HttpOnly: true,
+		SameSite: http.SameSiteLaxMode, MaxAge: -1,
+	})
+}
+
+// ---------- 渲染 ----------
+
+func (s *Server) baseData(c *Ctx) map[string]any {
+	d := map[string]any{
+		"SiteName": s.siteName(),
+		"User":     c.User,
+		"IsAdmin":  c.User != nil && c.User.IsAdmin(),
+		"Path":     c.R.URL.Path,
+		"Year":     time.Now().Year(),
+	}
+	return d
+}
+
+func (s *Server) siteName() string {
+	if v := s.st.Setting("site_name", ""); v != "" {
+		return v
+	}
+	return s.cfg.SiteName
+}
+
+func (s *Server) render(c *Ctx, page string, data map[string]any) {
+	t, ok := s.pages[page]
+	if !ok {
+		log.Printf("[web] 未知模板: %s", page)
+		http.Error(c.W, "模板缺失", http.StatusInternalServerError)
+		return
+	}
+	base := s.baseData(c)
+	for k, v := range data {
+		base[k] = v
+	}
+	layout := "base.html"
+	if strings.HasPrefix(page, "admin_") {
+		layout = "admin_base.html"
+	}
+	c.W.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := t.ExecuteTemplate(c.W, layout, base); err != nil {
+		log.Printf("[web] 渲染 %s 失败: %v", page, err)
+	}
+}
+
+func (s *Server) renderError(w http.ResponseWriter, r *http.Request, code int, msg string) {
+	c := &Ctx{W: w, R: r, User: s.userFromRequest(r)}
+	t, ok := s.pages["error"]
+	if !ok {
+		http.Error(w, msg, code)
+		return
+	}
+	data := s.baseData(c)
+	data["Code"] = code
+	data["Message"] = msg
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(code)
+	_ = t.ExecuteTemplate(w, "base.html", data)
+}
+
+// ---------- 简单登录限流 ----------
+
+type failInfo struct {
+	count int
+	until time.Time
+}
+
+type guard struct {
+	mu    sync.Mutex
+	fails map[string]*failInfo
+}
+
+func (g *guard) blocked(ip string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	f, ok := g.fails[ip]
+	if !ok {
+		return false
+	}
+	if time.Now().After(f.until) && f.count >= 5 {
+		delete(g.fails, ip)
+		return false
+	}
+	return f.count >= 5 && time.Now().Before(f.until)
+}
+
+func (g *guard) fail(ip string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	f, ok := g.fails[ip]
+	if !ok {
+		f = &failInfo{}
+		g.fails[ip] = f
+	}
+	f.count++
+	if f.count >= 5 {
+		f.until = time.Now().Add(10 * time.Minute)
+	}
+	// 避免无限增长
+	if len(g.fails) > 5000 {
+		for k := range g.fails {
+			delete(g.fails, k)
+			if len(g.fails) < 2500 {
+				break
+			}
+		}
+	}
+}
+
+func (g *guard) reset(ip string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.fails, ip)
+}
+
+// ---------- 小工具 ----------
+
+func parseID(s string) int64 {
+	n, _ := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	return n
+}
+
+func (s *Server) siteRefs() []vod.SiteRef {
+	list, err := s.st.ListSites(true)
+	if err != nil {
+		return nil
+	}
+	out := make([]vod.SiteRef, 0, len(list))
+	for _, x := range list {
+		out = append(out, vod.SiteRef{Name: x.Name, API: x.API})
+	}
+	return out
+}
+
+// BaseIP 探测本机出口公网 IP（用于生成订阅地址）。
+func (s *Server) BaseIP() string {
+	s.baseOnce.Do(func() {
+		s.baseIP = detectPublicIP()
+	})
+	return s.baseIP
+}
+
+func detectPublicIP() string {
+	endpoints := []string{
+		"https://api.ipify.org",
+		"https://ifconfig.me/ip",
+		"https://ipinfo.io/ip",
+	}
+	cl := &http.Client{Timeout: 5 * time.Second}
+	for _, u := range endpoints {
+		req, err := http.NewRequest(http.MethodGet, u, nil)
+		if err != nil {
+			continue
+		}
+		req.Header.Set("User-Agent", "curl/8.0")
+		resp, err := cl.Do(req)
+		if err != nil {
+			continue
+		}
+		buf := make([]byte, 64)
+		n, _ := resp.Body.Read(buf)
+		resp.Body.Close()
+		ip := strings.TrimSpace(string(buf[:n]))
+		if isPublicIPv4(ip) {
+			return ip
+		}
+	}
+	return ""
+}
+
+func isPublicIPv4(s string) bool {
+	ip := net.ParseIP(s)
+	if ip == nil || ip.To4() == nil {
+		return false
+	}
+	return !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast()
+}
+
+// PublicBase 返回订阅基址。
+func (s *Server) PublicBase() string {
+	return s.cfg.BaseURL(s.BaseIP())
+}
+
+// ensure context import used
+var _ = context.Background
+var _ = errors.Is

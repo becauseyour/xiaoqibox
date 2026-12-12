@@ -1,0 +1,32 @@
+{{define "content"}}
+<div class="auth-wrap">
+  <div class="auth-card">
+    <div class="auth-head">
+      <span class="brand-mark lg">七</span>
+      <h1>注册账号</h1>
+      <p class="muted">需要管理员提供的邀请码</p>
+    </div>
+    {{if .Error}}<div class="alert err">{{.Error}}</div>{{end}}
+    <form method="post" action="/register" class="form">
+      <label>
+        <span>邀请码</span>
+        <input type="text" name="invite" value="{{.InviteCode}}" placeholder="向管理员索取" required autofocus>
+      </label>
+      <label>
+        <span>用户名</span>
+        <input type="text" name="username" value="{{.Username}}" placeholder="3-20 位字母/数字/下划线" required autocomplete="username">
+      </label>
+      <label>
+        <span>密码</span>
+        <input type="password" name="password" placeholder="至少 6 位" required autocomplete="new-password">
+      </label>
+      <label>
+        <span>确认密码</span>
+        <input type="password" name="password2" required autocomplete="new-password">
+      </label>
+      <button class="btn primary block" type="submit">注 册</button>
+    </form>
+    <div class="auth-foot">已有账号？<a href="/login">直接登录</a></div>
+  </div>
+</div>
+{{end}}

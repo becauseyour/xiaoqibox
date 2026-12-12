@@ -1,8 +1,21 @@
-node_modules/
-addon/node_modules/
-data/
-addon/public/lives/
-*.log
+# 编译产物
+/xiaoqibox
+/bin/
+/tmp/
+
+# 运行数据
+/data/
+*.db
+*.db-wal
+*.db-shm
+session.key
 .env
+
+# 日志与临时文件
+*.log
 .DS_Store
 __pycache__/
+
+# 编辑器
+.idea/
+.vscode/

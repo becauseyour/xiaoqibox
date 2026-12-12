@@ -1,0 +1,75 @@
+{{define "content"}}
+<h1 class="page-title">用户管理 <span class="muted">共 {{.Total}}</span></h1>
+
+{{if eq .Path "/admin/users"}}
+  {{if .Query}}<p class="muted">筛选：{{.Query}}</p>{{end}}
+{{end}}
+
+<div class="toolbar">
+  <form class="search-mini" action="/admin/users" method="get">
+    <input type="search" name="q" value="{{.Query}}" placeholder="搜索用户名">
+    <button class="btn" type="submit">搜索</button>
+  </form>
+</div>
+
+<section class="panel nopad">
+<table class="tbl users">
+  <thead>
+    <tr><th>ID</th><th>用户名</th><th>角色</th><th>状态</th><th>邀请码</th><th>注册时间</th><th>最后登录</th><th class="right">操作</th></tr>
+  </thead>
+  <tbody>
+  {{range .Users}}
+    <tr>
+      <td class="mono">{{.ID}}</td>
+      <td><b>{{.Username}}</b>{{if eq .ID $.User.ID}} <span class="tag">我</span>{{end}}</td>
+      <td>{{if eq .Role "admin"}}<span class="tag gold">管理员</span>{{else}}<span class="tag">用户</span>{{end}}</td>
+      <td>{{if eq .Status "banned"}}<span class="tag bad">已封禁</span>{{else}}<span class="tag ok">正常</span>{{end}}</td>
+      <td class="mono muted">{{defaultStr .InviteCode "-"}}</td>
+      <td>{{fmtDate .CreatedAt}}</td>
+      <td>{{if .LastLoginAt}}{{fmtAgo .LastLoginAt}}{{else}}-{{end}}</td>
+      <td class="right nowrap">
+        {{if ne .ID $.User.ID}}
+        <form method="post" action="/admin/users/status" class="inline">
+          <input type="hidden" name="id" value="{{.ID}}">
+          {{if eq .Status "banned"}}
+            <input type="hidden" name="status" value="active">
+            <button class="btn tiny" type="submit">解封</button>
+          {{else}}
+            <input type="hidden" name="status" value="banned">
+            <button class="btn tiny danger" type="submit">封禁</button>
+          {{end}}
+        </form>
+        {{end}}
+        <form method="post" action="/admin/users/role" class="inline">
+          <input type="hidden" name="id" value="{{.ID}}">
+          {{if eq .Role "admin"}}
+            <input type="hidden" name="role" value="user">
+            <button class="btn tiny" type="submit">降为用户</button>
+          {{else}}
+            <input type="hidden" name="role" value="admin">
+            <button class="btn tiny" type="submit">设为管理</button>
+          {{end}}
+        </form>
+        <details class="inline-drop">
+          <summary class="btn tiny">改密</summary>
+          <form method="post" action="/admin/users/password" class="drop-form">
+            <input type="hidden" name="id" value="{{.ID}}">
+            <input type="password" name="password" placeholder="新密码（≥6位）" required>
+            <button class="btn tiny primary" type="submit">确定</button>
+          </form>
+        </details>
+        {{if ne .ID $.User.ID}}
+        <form method="post" action="/admin/users/delete" class="inline" onsubmit="return confirm('确定删除用户 {{.Username}}？其观看记录与收藏会一并删除。')">
+          <input type="hidden" name="id" value="{{.ID}}">
+          <button class="btn tiny danger" type="submit">删除</button>
+        </form>
+        {{end}}
+      </td>
+    </tr>
+  {{end}}
+  </tbody>
+</table>
+</section>
+
+<p class="muted small">提示：不能封禁或删除自己；系统会阻止把最后一个管理员降级。</p>
+{{end}}

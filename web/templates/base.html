@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0d12">
+<title>{{if .Title}}{{.Title}} · {{end}}{{.SiteName}}</title>
+<link rel="stylesheet" href="/static/app.css">
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+</head>
+<body>
+{{if .User}}
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="/">
+      <span class="brand-mark">七</span>
+      <span class="brand-text">{{.SiteName}}</span>
+    </a>
+    <nav class="nav">
+      <a href="/" class="{{if eq .Path "/"}}on{{end}}">首页</a>
+      <a href="/category?cat=movie" class="{{if eq .Path "/category"}}on{{end}}">分类</a>
+      <a href="/live" class="{{if eq .Path "/live"}}on{{end}}">电视直播</a>
+      <a href="/me" class="{{if eq .Path "/me"}}on{{end}}">我的</a>
+      {{if .IsAdmin}}<a href="/admin" class="admin-link">管理</a>{{end}}
+    </nav>
+    <form class="search-mini" action="/search" method="get">
+      <input type="search" name="wd" placeholder="搜索影片…" value="{{.Keyword}}" autocomplete="off">
+    </form>
+    <div class="user-chip">
+      <span class="avatar">{{initial .User.Username}}</span>
+      <span class="uname">{{.User.Username}}</span>
+      <a class="logout" href="/logout">退出</a>
+    </div>
+  </div>
+</header>
+{{end}}
+
+<main class="main {{if not .User}}main-plain{{end}}">
+{{template "content" .}}
+</main>
+
+{{if .User}}
+<footer class="foot">
+  <span>{{.SiteName}} · {{.Year}}</span>
+</footer>
+{{end}}
+<script src="/static/app.js"></script>
+</body>
+</html>

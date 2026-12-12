@@ -1,42 +1,33 @@
-version: '3.8'
-
 services:
   xiaoqibox:
-    build: .
-    image: xiaoqibox:latest
+    image: ghcr.io/becauseyour/xiaoqibox:latest
     container_name: xiaoqibox
     restart: unless-stopped
     ports:
-      - "7812:7812"          # 单端口：主界面 + 管理端 + 增强入口
+      - "7812:7812"
     volumes:
-      - /data:/app/data
+      # 数据库、直播缓存、会话密钥都在这里，备份就复制这个目录
+      - ./data:/app/data
     environment:
       - TZ=Asia/Shanghai
-      - SERVER_PORT=7812     # OmniBox 原生端口（不要用旧的 PORT=7811）
-      - ADMIN_PATH=admin     # 管理端后缀：访问 http://IP:7812/admin ；部署后可改成任意值
-      # ===== 播放列表地址（OK影视/TiviMate 能不能拉到你服务器上的列表）=====
-      # 默认什么都不用填：脚本启动时自动探测公网 IP，写成 http://公网IP:7812/assets/xq-live.m3u
-      #
-      # 只有这些情况才需要手动指定：
-      # 1) 端口被 NAT 映射成别的（外部 8888 -> 内部 7812）
-      # - XQ_PUBLIC_PORT=8888
-      # 2) 自动探测的 IP 不是真实入口（多出口/代理/负载均衡），或有域名
+      - SERVER_PORT=7812
+
+      # ===== 管理员账号 =====
+      # 首次启动会创建管理员；这里留空则自动生成随机密码并打印到日志。
+      # 想指定密码就取消下面注释（仅首次创建时生效，之后改密码请到网页里改）。
+      # - XQ_ADMIN_PASSWORD=换成你自己的密码
+      # - XQ_ADMIN_USER=admin
+
+      # ===== 对外地址 =====
+      # 留空自动探测本机公网 IP。若探测不准（多出口 / 反代），手动指定：
       # - XQ_PUBLIC_BASE=http://1.2.3.4:7812
-      # - XQ_PUBLIC_BASE=http://tv.example.com:7812
-      # 3) 想让内网走内网、外网走公网（各生成一条源，设备各选各的）
-      # - XQ_NET_BASES=内网=http://192.168.1.100:7812,公网=http://1.2.3.4:7812
-      - XQ_LIVE_INTERVAL_HOURS=24  # 小七直播自动更新间隔（小时），默认 24，参考 akiralereal 每日更新
-      # 内置线路测速：真实检测可播放线路，剔除失效/内网线路，默认开启
-      # - XQ_SPEEDTEST=0           # 设为 0 关闭测速，保留全部线路（默认 1 开启）
-      # - XQ_SPEEDTEST_KEEP=2      # 每个频道保留的最快线路数，默认 2
-      # - XQ_SPEEDTEST_WORKERS=24  # 测速并发线程数，默认 24
-      # - XQ_SPEEDTEST_TIMEOUT=4   # 单条线路测速超时秒数，默认 4
-      # - XQ_SPEEDTEST_TTL_HOURS=24  # 测速结果缓存有效期（小时），默认 24
-      # - XQ_SPEEDTEST_KEEP_DEAD=1   # 设为 1 保留确认不可播的频道（默认 0 剔除）
-      # - XQ_LIVE_DROP_OMNIBOX=0     # 设为 0 保留 OmniBox 原生「Omnibox直播」源（默认 1 清理）
-      # - XQ_LIVE_EXTRA_SOURCES=1    # 设为 1 追加更多源（频道更多但失效线路多，靠测速过滤）
-      # - XQ_LIVE_STRICT_CLEAN=1   # 可选：强制只保留小七直播源（会删掉你手动添加的其它 IPTV 源）
-      # 重要：若你在网页里设置过访问密码，且挂载了旧的 data 卷，
-      # 必须填下面这项（填你的访问密码），否则内置直播分组无法写入，电视里看不到！
-      # 全新部署（还没设密码）不用填。
-      # - XQ_LIVE_PASSWORD=你的访问密码
+      # 端口被 NAT 映射成别的值时指定外部端口：
+      # - XQ_PUBLIC_PORT=8888
+
+      # ===== 直播 =====
+      - XQ_LIVE_INTERVAL_HOURS=24   # 直播源自动更新间隔（小时）
+      # - XQ_SPEEDTEST=0            # 设为 0 关闭线路测速（默认开启）
+
+      # ===== 站点 =====
+      # - XQ_SITE_NAME=小七影视
+      # - XQ_DEBUG=1

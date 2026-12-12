@@ -1,0 +1,64 @@
+{{define "content"}}
+<div class="detail">
+  <div class="detail-poster">
+    {{if .Vod.Pic}}<img src="{{.Vod.Pic}}" alt="{{.Vod.Name}}" referrerpolicy="no-referrer">{{else}}<div class="poster-ph lg">{{initial .Vod.Name}}</div>{{end}}
+  </div>
+  <div class="detail-info">
+    <h1>{{.Vod.Name}}</h1>
+    <div class="meta">
+      {{if .Vod.Year}}<span>{{.Vod.Year}}</span>{{end}}
+      {{if .Vod.Area}}<span>{{.Vod.Area}}</span>{{end}}
+      {{if .Vod.TypeName}}<span>{{.Vod.TypeName}}</span>{{end}}
+      {{if .Vod.Score}}<span class="score-inline">评分 {{.Vod.Score}}</span>{{end}}
+      <span class="src">资源站：{{.Site}}</span>
+    </div>
+    {{if .Vod.Remarks}}<div class="remarks">{{.Vod.Remarks}}</div>{{end}}
+    {{if .Vod.Content}}<p class="intro">{{truncate .Vod.Content 260}}</p>{{end}}
+
+    <div class="actions">
+      {{if .Vod.Lines}}
+        {{$line := index .Vod.Lines 0}}
+        {{if .History}}
+          <a class="btn primary" href="/play?site={{.Site | urlquery}}&id={{.Vod.ID}}&line=0&ep={{.History.EpIndex}}">继续观看</a>
+        {{end}}
+        <a class="btn {{if not .History}}primary{{end}}" href="/play?site={{.Site | urlquery}}&id={{.Vod.ID}}&line=0&ep=0">立即播放</a>
+      {{end}}
+      <button class="btn ghost fav-btn" data-site="{{.Site}}" data-id="{{.Vod.ID}}" data-name="{{.Vod.Name}}" data-pic="{{.Vod.Pic}}">
+        {{if .Favorite}}已收藏{{else}}收藏{{end}}
+      </button>
+    </div>
+  </div>
+</div>
+
+{{if .Vod.Lines}}
+<section class="lines">
+  <div class="sec-head"><h2>播放线路</h2><span class="muted">共 {{len .Vod.Lines}} 条</span></div>
+  <div class="tabs">
+    {{range $i, $l := .Vod.Lines}}
+      <button class="tab {{if eq $i 0}}on{{end}}" data-line="{{$i}}">{{$l.Name}}（{{len $l.Episodes}}）</button>
+    {{end}}
+  </div>
+  {{range $i, $l := .Vod.Lines}}
+  <div class="eps {{if ne $i 0}}hide{{end}}" data-panel="{{$i}}">
+    {{range $j, $ep := $l.Episodes}}
+      <a class="ep" href="/play?site={{$.Site | urlquery}}&id={{$.Vod.ID}}&line={{$i}}&ep={{$j}}">{{$ep.Name}}</a>
+    {{end}}
+  </div>
+  {{end}}
+</section>
+{{else}}
+<div class="empty"><p>该影片没有可用播放地址，换个资源站试试。</p></div>
+{{end}}
+
+<script>
+document.querySelectorAll('.tab').forEach(function(t){
+  t.addEventListener('click', function(){
+    document.querySelectorAll('.tab').forEach(function(x){x.classList.remove('on')});
+    t.classList.add('on');
+    document.querySelectorAll('.eps').forEach(function(p){p.classList.add('hide')});
+    var panel = document.querySelector('.eps[data-panel="'+t.dataset.line+'"]');
+    if(panel) panel.classList.remove('hide');
+  });
+});
+</script>
+{{end}}

@@ -1,0 +1,57 @@
+{{define "content"}}
+<h1 class="page-title">总览</h1>
+
+<div class="stat-grid">
+  <div class="stat"><span class="stat-num">{{.UserCount}}</span><span class="stat-label">用户总数</span></div>
+  <div class="stat"><span class="stat-num">{{.ActiveCount}}</span><span class="stat-label">正常</span></div>
+  <div class="stat"><span class="stat-num warn">{{.BannedCount}}</span><span class="stat-label">已封禁</span></div>
+  <div class="stat"><span class="stat-num">{{.UsableInvite}}</span><span class="stat-label">可用邀请码</span></div>
+  <div class="stat"><span class="stat-num">{{.SiteCount}}</span><span class="stat-label">资源站</span></div>
+  <div class="stat"><span class="stat-num">{{.Stats.Unique}}</span><span class="stat-label">直播频道</span></div>
+</div>
+
+<section class="panel">
+  <h2>直播同步状态</h2>
+  <table class="tbl">
+    <tr><th>线路总数</th><td>{{.Stats.Channels}}</td><th>频道数</th><td>{{.Stats.Unique}}</td></tr>
+    <tr><th>分组数</th><td>{{.Stats.Groups}}</td><th>成功源</th><td>{{.Stats.Succeeded}}</td></tr>
+    <tr><th>上次同步</th><td>{{if .Stats.LastSync}}{{fmtTime .Stats.LastSync.Unix}}{{else}}-{{end}}</td>
+        <th>模式</th><td>{{defaultStr .Stats.LastMode "-"}}</td></tr>
+  </table>
+  {{if .Stats.SourceRes}}
+  <table class="tbl mt">
+    <thead><tr><th>源</th><th>结果</th><th>频道</th><th>耗时</th></tr></thead>
+    <tbody>
+    {{range .Stats.SourceRes}}
+      <tr>
+        <td>{{.Name}}</td>
+        <td>{{if .Err}}<span class="tag bad">{{.Err}}</span>{{else}}<span class="tag ok">成功</span>{{end}}</td>
+        <td>{{.Count}}</td>
+        <td>{{.Duration}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{end}}
+  <p class="mt"><a class="btn" href="/admin/live">管理直播源</a></p>
+</section>
+
+<section class="panel">
+  <h2>最近登录</h2>
+  {{if .Logs}}
+  <table class="tbl">
+    <thead><tr><th>用户</th><th>IP</th><th>结果</th><th>时间</th></tr></thead>
+    <tbody>
+    {{range .Logs}}
+      <tr>
+        <td>{{.Username}}</td>
+        <td class="mono">{{.IP}}</td>
+        <td>{{if .OK}}<span class="tag ok">成功</span>{{else}}<span class="tag bad">失败</span>{{end}}</td>
+        <td>{{fmtAgo .CreatedAt}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}<p class="muted">暂无记录</p>{{end}}
+</section>
+{{end}}

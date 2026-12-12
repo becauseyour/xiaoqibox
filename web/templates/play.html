@@ -1,0 +1,62 @@
+{{define "content"}}
+<div class="player-page">
+  <div class="player-main">
+    <div class="player-head">
+      <a class="back" href="/detail?site={{.Site | urlquery}}&id={{.Vod.ID}}">← 返回详情</a>
+      <h1>{{.Vod.Name}}</h1>
+      <span class="muted">{{.Episode.Name}}</span>
+    </div>
+
+    <div class="video-wrap">
+      <video id="video" controls playsinline webkit-playsinline preload="metadata"></video>
+      <div id="player-mask" class="player-mask">
+        <div class="spinner"></div>
+        <p id="player-msg">正在解析播放地址…</p>
+      </div>
+    </div>
+
+    <div class="player-bar">
+      <div class="ep-now">当前：{{.Line.Name}} · {{.Episode.Name}}</div>
+      <div class="player-actions">
+        <button class="btn ghost" id="prev-ep">上一集</button>
+        <button class="btn ghost" id="next-ep">下一集</button>
+      </div>
+    </div>
+  </div>
+
+  <aside class="player-side">
+    <div class="side-block">
+      <h3>线路</h3>
+      <div class="tabs small">
+        {{range $i, $l := .Vod.Lines}}
+          <a class="tab {{if eq $i $.LineIdx}}on{{end}}" href="/play?site={{$.Site | urlquery}}&id={{$.Vod.ID}}&line={{$i}}&ep=0">{{$l.Name}}</a>
+        {{end}}
+      </div>
+    </div>
+    <div class="side-block">
+      <h3>选集</h3>
+      <div class="eps tight">
+        {{range $j, $ep := .Line.Episodes}}
+          <a class="ep {{if eq $j $.EpIdx}}on{{end}}" href="/play?site={{$.Site | urlquery}}&id={{$.Vod.ID}}&line={{$.LineIdx}}&ep={{$j}}">{{$ep.Name}}</a>
+        {{end}}
+      </div>
+    </div>
+  </aside>
+</div>
+
+<script>
+window.__PLAY__ = {
+  site: {{.Site}},
+  id: {{.Vod.ID}},
+  name: {{.Vod.Name}},
+  pic: {{.Vod.Pic}},
+  line: {{.LineIdx}},
+  ep: {{.EpIdx}},
+  epName: {{.Episode.Name}},
+  epCount: {{len .Line.Episodes}},
+  resume: {{.Resume}}
+};
+</script>
+<script src="/static/hls.js"></script>
+<script src="/static/player.js"></script>
+{{end}}

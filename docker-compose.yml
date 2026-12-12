@@ -19,3 +19,7 @@ services:
       # - XQ_PUBLIC_BASE=http://192.168.1.100:7812
       - XQ_LIVE_INTERVAL_HOURS=24  # 小七直播自动更新间隔（小时），默认 24，参考 akiralereal 每日更新
       # - XQ_LIVE_STRICT_CLEAN=1   # 可选：强制只保留小七直播源（会删掉你手动添加的其它 IPTV 源）
+      # 重要：若你在网页里设置过访问密码，且挂载了旧的 data 卷，
+      # 必须填下面这项（填你的访问密码），否则内置直播分组无法写入，电视里看不到！
+      # 全新部署（还没设密码）不用填。
+      # - XQ_LIVE_PASSWORD=你的访问密码

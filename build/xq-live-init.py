@@ -25,6 +25,9 @@ CACHE = sys.argv[3] if len(sys.argv) > 3 else '/app/data/xq-live'
 # 播放列表基址：默认回环地址（后端在容器内拉自己，零配置）；反代/外部访问可覆盖
 PUBLIC_BASE = (os.environ.get('XQ_PUBLIC_BASE') or API).rstrip('/')
 
+# 鉴权 token：优先用 XQ_API_TOKEN；否则若提供 XQ_LIVE_PASSWORD，启动时自动登录换取
+AUTH_TOKEN = os.environ.get('XQ_API_TOKEN', '').strip()
+
 # 多源聚合：akiralereal(每日自动更新) + 主源频道全(1300+) + 海外/港澳台/特色兜底
 SOURCES = [
     'https://raw.githubusercontent.com/akiralereal/iptv/main/IPTV.m3u',
@@ -90,14 +93,35 @@ def parse_m3u(text):
 def api(method, path, data=None, timeout=30):
     body = json.dumps(data).encode('utf-8') if data is not None else None
     headers = {'Content-Type': 'application/json'}
-    # 若用户设了访问密码，可用 XQ_API_TOKEN 传入Bearer令牌，让定时更新也能改 IPTV。
-    # 不传也能工作：M3U 文件每次都会覆盖，直播源照样更新（仅 DB 元数据不改）。
-    token = os.environ.get('XQ_API_TOKEN', '').strip()
-    if token:
-        headers['Authorization'] = 'Bearer ' + token
+    if AUTH_TOKEN:
+        headers['Authorization'] = 'Bearer ' + AUTH_TOKEN
     req = urllib.request.Request(API + path, data=body, method=method, headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read().decode('utf-8', 'replace'))
+
+
+def init_auth():
+    """若提供了访问密码，自动登录换取 token，用于写 IPTV（设密码时必须）。"""
+    global AUTH_TOKEN
+    if AUTH_TOKEN:
+        return
+    password = os.environ.get('XQ_LIVE_PASSWORD', '').strip()
+    if not password:
+        return
+    try:
+        body = json.dumps({'password': password}).encode('utf-8')
+        req = urllib.request.Request(API + '/api/auth/login', data=body, method='POST',
+                                     headers={'Content-Type': 'application/json'})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            d = json.loads(r.read().decode('utf-8', 'replace'))
+        tok = ((d.get('data') or {}).get('token') if isinstance(d.get('data'), dict) else None)
+        if tok:
+            AUTH_TOKEN = tok
+            log('已用 XQ_LIVE_PASSWORD 登录成功，获得 API 令牌')
+        else:
+            log('登录未返回 token: %s' % d.get('message'))
+    except Exception as e:
+        log('自动登录失败（将尝试无鉴权）: %s' % e)
 
 
 def m3u_url(fname):
@@ -117,8 +141,12 @@ def list_iptv(page_size=500):
             return None
         return ((r.get('data') or {}).get('list') or [])
     except Exception as e:
-        # 设密码且未给 token 时会 401；不影响直播（M3U 文件已覆盖更新）
-        log('读取 IPTV 列表失败（可能已设密码且未提供 XQ_API_TOKEN）: %s' % e)
+        # 设密码且未给 token 时会 401；不影响已有直播（M3U 文件已覆盖更新），
+        # 但 IPTV 表为空时会导致看不到分组，需要提示配置鉴权。
+        log('读取 IPTV 列表失败（HTTP 401 = 已设访问密码）: %s' % e)
+        if not AUTH_TOKEN:
+            log('  ⚠ 若「电视」里看不到内置分组，请设置环境变量 XQ_LIVE_PASSWORD=你的访问密码 '
+                '（或 XQ_API_TOKEN），本脚本会自动登录写入 IPTV。')
         return None
 
 
@@ -323,6 +351,7 @@ def sync_iptv(files):
 
 def main():
     log('=== 小七直播同步开始 %s ===' % datetime.datetime.now().isoformat(timespec='seconds'))
+    init_auth()
     channels, fresh = resolve_channels()
     if not channels:
         log('无缓存也无新数据，本次跳过。')

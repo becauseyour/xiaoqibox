@@ -61,6 +61,23 @@ func (s *Store) SiteByName(name string) (*Site, error) {
 	return &x, nil
 }
 
+// SiteByID 按 ID 查。
+func (s *Store) SiteByID(id int64) (*Site, error) {
+	var x Site
+	var en int
+	err := s.db.QueryRow(
+		`SELECT id,name,api,enabled,sort,created_at FROM sites WHERE id=?`, id).
+		Scan(&x.ID, &x.Name, &x.API, &en, &x.Sort, &x.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	x.Enabled = en == 1
+	return &x, nil
+}
+
 // CreateSite 新增站点。
 func (s *Store) CreateSite(name, api string, enabled bool, sort int) error {
 	en := 0

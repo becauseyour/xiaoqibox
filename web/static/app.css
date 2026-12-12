@@ -538,3 +538,50 @@ h3 { font-size: 15px; }
   .panel { padding: 16px; }
   .auth-card { padding: 24px 18px; }
 }
+
+/* ---------- 资源站管理：测试与预置清单 ---------- */
+.test-box:empty { display: none; }
+.test-box { margin-top: 8px; }
+.test-res {
+  display: inline-block;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  word-break: break-all;
+}
+.test-res.ok { background: #12261a; border: 1px solid #23503a; color: #7fe0a4; }
+.test-res.err { background: #2a1518; border: 1px solid #4a2228; color: #ff9d9d; }
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px 10px;
+}
+.panel-head h2 { margin: 0; }
+
+.preset-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+.preset-item {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: rgba(255,255,255,.015);
+}
+.preset-item.on { opacity: .62; }
+.preset-name { font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.preset-api {
+  font-size: 11.5px;
+  opacity: .55;
+  margin: 4px 0 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.preset-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

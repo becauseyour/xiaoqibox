@@ -1,12 +1,16 @@
 package web
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/becauseyour/xiaoqibox/internal/auth"
 	"github.com/becauseyour/xiaoqibox/internal/store"
+	"github.com/becauseyour/xiaoqibox/internal/vod"
 )
 
 func (s *Server) handleAdminDashboard(c *Ctx) {
@@ -188,16 +192,57 @@ func (s *Server) handleAdminInviteDelete(c *Ctx) {
 
 func (s *Server) handleAdminSites(c *Ctx) {
 	list, _ := s.st.ListSites(false)
-	data := map[string]any{"Sites": list}
+	enabled := 0
+	for _, x := range list {
+		if x.Enabled {
+			enabled++
+		}
+	}
+	notice := ""
+	switch c.Query("ok") {
+	case "imported":
+		notice = fmt.Sprintf("导入完成：实测 %s 个站点，新增 %s 个可用站点",
+			c.Query("tested"), c.Query("added"))
+		if v := c.Query("failed"); v != "" && v != "0" {
+			notice += "（" + v + " 个不可用已跳过）"
+		}
+	case "saved":
+		notice = "已保存"
+	}
+	errMsg := ""
+	switch c.Query("err") {
+	case "empty":
+		errMsg = "名称和接口地址不能为空"
+	case "dup":
+		errMsg = "该接口已经存在，不要重复添加"
+	}
+	data := map[string]any{
+		"Sites":   list,
+		"Total":   len(list),
+		"Enabled": enabled,
+		"Presets": s.presets(),
+		"Notice":  notice,
+		"ErrMsg":  errMsg,
+	}
 	s.render(c, "admin_sites", data)
 }
 
 func (s *Server) handleAdminSiteSave(c *Ctx) {
 	id := parseID(c.Form("id"))
-	name := c.Form("name")
-	api := c.Form("api")
+	name := strings.TrimSpace(c.Form("name"))
+	api := vod.NormalizeAPI(c.Form("api"))
 	enabled := c.Form("enabled") == "1"
 	sortN, _ := strconv.Atoi(c.Form("sort"))
+
+	// 同接口不允许重复添加
+	if cur, err := s.st.ListSites(false); err == nil {
+		for _, x := range cur {
+			if x.API == api && x.ID != id {
+				http.Redirect(c.W, c.R, "/admin/sites?err=dup", http.StatusFound)
+				return
+			}
+		}
+	}
 
 	if name == "" || api == "" {
 		http.Redirect(c.W, c.R, "/admin/sites?err=empty", http.StatusFound)
@@ -215,6 +260,111 @@ func (s *Server) handleAdminSiteDelete(c *Ctx) {
 	id := parseID(c.Form("id"))
 	_ = s.st.DeleteSite(id)
 	http.Redirect(c.W, c.R, "/admin/sites", http.StatusFound)
+}
+
+// handleAdminSiteToggle 列表页快速启用/停用。
+func (s *Server) handleAdminSiteToggle(c *Ctx) {
+	id := parseID(c.Form("id"))
+	on := c.Form("enabled") == "1"
+	if t, err := s.st.SiteByID(id); err == nil {
+		_ = s.st.UpdateSite(t.ID, t.Name, t.API, on, t.Sort)
+	}
+	http.Redirect(c.W, c.R, "/admin/sites", http.StatusFound)
+}
+
+// handleAdminSiteTest 测试一个接口地址是否可用（返回 JSON，供页面即时显示）。
+func (s *Server) handleAdminSiteTest(c *Ctx) {
+	api := c.Query("api")
+	if api == "" {
+		api = c.Form("api")
+	}
+	res := s.vods.Client.Check(c.R.Context(), api)
+	writeJSON(c, 200, map[string]any{
+		"ok":         res.OK,
+		"msg":        res.Msg,
+		"elapsed_ms": res.Elapsed,
+		"total":      res.Total,
+		"class_num":  res.ClassNum,
+		"samples":    res.Samples,
+		"api":        res.API,
+	})
+}
+
+// presetRow 预置站点 + 当前是否已添加。
+type presetRow struct {
+	Name   string
+	API    string
+	Note   string
+	Exists bool
+}
+
+func (s *Server) presets() []presetRow {
+	cur, _ := s.st.ListSites(false)
+	have := map[string]bool{}
+	for _, x := range cur {
+		have[strings.TrimSpace(x.API)] = true
+	}
+	out := make([]presetRow, 0, len(vod.Presets))
+	for _, p := range vod.Presets {
+		out = append(out, presetRow{
+			Name: p.Name, API: p.API, Note: p.Note,
+			Exists: have[p.API],
+		})
+	}
+	return out
+}
+
+// handleAdminSiteImport 一键导入预置站点：并发实测，只加入真正可用的。
+func (s *Server) handleAdminSiteImport(c *Ctx) {
+	// 请求可能较慢，先返回页面，由前端异步触发；这里同步执行但限制总时长
+	ctx, cancel := context.WithTimeout(c.R.Context(), 25*time.Second)
+	defer cancel()
+
+	cur, _ := s.st.ListSites(false)
+	have := map[string]bool{}
+	maxSort := 0
+	for _, x := range cur {
+		have[strings.TrimSpace(x.API)] = true
+		if x.Sort > maxSort {
+			maxSort = x.Sort
+		}
+	}
+
+	apis := make([]string, 0, len(vod.Presets))
+	names := map[string]string{}
+	for _, p := range vod.Presets {
+		if have[p.API] {
+			continue
+		}
+		apis = append(apis, p.API)
+		names[p.API] = p.Name
+	}
+	if len(apis) == 0 {
+		http.Redirect(c.W, c.R, "/admin/sites?ok=imported&added=0", http.StatusFound)
+		return
+	}
+	results := s.vods.Client.CheckMany(ctx, apis)
+	added := 0
+	for _, r := range results {
+		if !r.OK {
+			continue
+		}
+		maxSort++
+		_ = s.st.CreateSite(names[r.API], r.API, true, maxSort)
+		added++
+	}
+	// 结果通过查询参数回传页面，管理端直接展示
+	skipped := 0
+	for _, r := range results {
+		if !r.OK {
+			skipped++
+		}
+	}
+	_ = s.st.SetSetting("sites_import_at", strconv.FormatInt(nowUnix(), 10))
+	http.Redirect(c.W, c.R,
+		fmt.Sprintf("/admin/sites?ok=imported&added=%d&tested=%d&failed=%d",
+			added, len(results), skipped),
+		http.StatusFound)
 }
 
 func (s *Server) handleAdminLive(c *Ctx) {

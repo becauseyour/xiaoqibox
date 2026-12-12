@@ -133,6 +133,14 @@ func Open(dataDir string) (*Store, error) {
 	db.SetMaxIdleConns(4)
 	db.SetConnMaxLifetime(time.Hour)
 	if err := db.Ping(); err != nil {
+		// 容器里以非 root 用户运行时，宿主机目录若属 root，SQLite 会报
+		// "unable to open database file: out of memory (14)" 这种误导性错误。
+		if !dirWritable(dataDir) {
+			return nil, fmt.Errorf("连接数据库失败: 数据目录 %s 不可写"+
+				"（容器以非 root 用户运行，宿主机目录属主不对）。"+
+				"请执行 chmod 777 %s 或 chown -R 100:100 %s 后重启容器: %w",
+				dataDir, dataDir, dataDir, err)
+		}
 		return nil, fmt.Errorf("连接数据库失败: %w", err)
 	}
 	if _, err := db.Exec(schema); err != nil {
@@ -146,3 +154,15 @@ func (s *Store) Close() error { return s.db.Close() }
 
 // DB 暴露底层连接（供内部包使用）。
 func (s *Store) DB() *sql.DB { return s.db }
+
+// dirWritable 探测目录是否可写（SQLite 建库前提）。
+func dirWritable(dir string) bool {
+	f, err := os.CreateTemp(dir, ".write-test-*")
+	if err != nil {
+		return false
+	}
+	name := f.Name()
+	f.Close()
+	_ = os.Remove(name)
+	return true
+}

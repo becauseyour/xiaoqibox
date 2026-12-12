@@ -3,16 +3,14 @@ version: '3.8'
 services:
   xiaoqibox:
     build: .
-    image: xiaoqibox:omnibox-beta
+    image: xiaoqibox:latest
     container_name: xiaoqibox
     restart: unless-stopped
     ports:
-      # 单端口：7812 同时提供 OmniBox 主界面(/) 与 XiaoQiBox 增强页(/xq)
-      - "7812:7812"
+      - "7812:7812"          # 单端口：主界面 + 管理端 + 增强入口
     volumes:
       - /data:/app/data
     environment:
       - TZ=Asia/Shanghai
-      - OMNIBOX_API=http://127.0.0.1:7023
-      - ADDON_PORT=7812
-      - XQ_LIVE_AUTOREFRESH=1
+      - SERVER_PORT=7812     # OmniBox 原生端口（不要用旧的 PORT=7811）
+      - ADMIN_PATH=admin     # 管理端后缀：访问 http://IP:7812/admin ；部署后可改成任意值

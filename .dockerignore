@@ -1,0 +1,11 @@
+node_modules/
+addon/
+data/
+legacy/
+.git/
+.github/
+*.md
+LICENSE
+.DS_Store
+*.log
+.env

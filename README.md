@@ -1,22 +1,22 @@
-# XiaoQiBox（基于 OmniBox Beta 的增强版）
+# XiaoQiBox（基于 OmniBox Beta 的深度定制版）
 
-> 不再自己重写后端。本项目 **FROM `lampon/omnibox:beta`**，完整保留 OmniBox 原生能力（JS/Python 爬虫、订阅、网盘、直播、解析、Emby、视频嗅探），只补上 OmniBox 缺的几件事。
+> 本项目 **FROM `lampon/omnibox:beta`**，完整保留 OmniBox 原生能力（JS/Python 爬虫、订阅、网盘、视频解析、Emby、实时直播），只在静态层面做品牌与功能定制。**不使用任何反向代理**，对外只有一个端口 `7812`。
 
-## 为什么改成这样
+## 特点
 
-旧的独立实现（`legacy/`）自己写后端，爬虫导入和 Python 执行一直不稳。OmniBox Beta 本身已经把 JS/Python 爬虫执行器做得很好，实测 `type=python` 的爬虫能正常创建并执行。所以更合理的做法是**站在它的肩上做增量**，而不是重复造轮子。
+- **单端口、无反代**：直接让 OmniBox 原生监听 `7812`（`SERVER_PORT=7812`），不套任何中间代理，零性能损耗。
+- **全量品牌定制**：界面里的 `OmniBox` 字样全部替换为 `XiaoQiBox`，logo 换成专属「岐」字图。小写 `omnibox` 是内部标识（API/SDK 路径），保持不变以确保功能正常。
+- **管理端后缀可配置**：管理后台入口默认是 `/admin`，部署后可用 `ADMIN_PATH` 环境变量改成任意后缀（如 `/manage`）。
+- **本地批量导入内置**：在「爬虫源管理」页新增「本地批量导入」按钮，可一次选择多个 `.js/.py/.txt` 文件导入；`.py` 自动创建为 `type=python`。
+- **原生能力全保留**：GitHub 导入、直播、订阅、网盘、Emby 等全部使用 OmniBox 原生实现。
 
-实测结论（OmniBox Beta `v3.2.1-beta.1`）：
-
-| 能力 | OmniBox Beta 原生 | 本增强版 |
-|---|---|---|
-| JS 爬虫执行 | ✅ | ✅ 保留 |
-| Python 爬虫执行 | ✅（需用 `type=python`） | ✅ 保留 + 导入时自动用正确类型 |
-| 订阅 / 网盘 / 解析 / Emby / 直播 | ✅ | ✅ 保留 |
-| GitHub 批量导入 | ⚠️ 原生有，但匿名调用撞 **403 API 限流** | ✅ 走 `git clone`，不受限流 |
-| 本地 `.js/.py` 批量导入 | ❌ | ✅ |
-| Python 源正确落盘为 `index.py` | ⚠️ 需知道 `type=python` 这个坑 | ✅ 自动处理 |
-| 小七直播多源聚合分组 | ❌ | ✅ |
+| 能力 | 说明 |
+|---|---|
+| JS / Python 爬虫执行 | OmniBox 原生（Python 需 `type=python`，导入时自动处理） |
+| 订阅 / 网盘 / 解析 / Emby / 直播 | OmniBox 原生 |
+| GitHub 批量导入 | OmniBox 原生 |
+| 本地 `.js/.py` 批量导入 | 内置在爬虫源管理页 |
+| 管理端后缀 | `ADMIN_PATH` 可配置，默认 `admin` |
 
 ## 部署
 
@@ -27,46 +27,66 @@ docker compose up -d --build
 或：
 
 ```bash
-docker build -t xiaoqibox:omnibox-beta .
+docker build -t xiaoqibox:latest .
 docker run -d --name xiaoqibox --restart unless-stopped \
   -p 7812:7812 \
   -v /data:/app/data \
   -e TZ=Asia/Shanghai \
-  -e XQ_LIVE_AUTOREFRESH=1 \
-  xiaoqibox:omnibox-beta
+  -e SERVER_PORT=7812 \
+  -e ADMIN_PATH=admin \
+  xiaoqibox:latest
 ```
 
-**对外只需一个端口 7812：**
+访问：
 
-- **OmniBox 原生主界面**：`http://IP:7812`
-- **XiaoQiBox 增强页**：`http://IP:7812/xq`
+| 入口 | 地址 |
+|---|---|
+| 主界面（原来的界面） | `http://IP:7812` |
+| 管理端（默认后缀） | `http://IP:7812/admin` |
+| 管理端（自定义后缀） | 设置 `ADMIN_PATH=manage` 后为 `http://IP:7812/manage` |
 
-> 单端口原理：OmniBox 二进制固定监听容器内 **7023**（不读 `PORT`，也不对外），增强服务在 7812 做了一层反向代理——根路径与所有原生 API/静态资源透明转发给 OmniBox，`/xq` 与 `/api/xq/*` 由增强服务自己处理。WebSocket 也一并转发，OmniBox 的实时能力不受影响。因此不用再映射 7023，也不用 `-p 7811:7811`（那是错的）。
+> 说明：OmniBox 原生支持 `SERVER_PORT` 环境变量指定端口（已实测），所以直接监听 `7812`，不需要也不存在反向代理。旧的 `PORT=7811` 写法是无效的。
 
-## 增强页功能
+## 配置
 
-1. **GitHub 批量导入**：输入仓库地址 → 列出全部 `.js/.py` → 勾选导入或一键全部。用 `git clone` 实现，绕开 OmniBox 原生 GitHub API 的匿名 403 限流；私有仓库可填 Token。
-2. **本地批量导入**：多选本地 `.js/.py/.txt` 文件，一次导入；`.py` 自动创建为 `type=python`。
-3. **小七直播聚合**：抓取 akiralereal/iptv 等公开源，按央视/卫视/影视/港澳台/体育等分组，写入 OmniBox「直播资源 → IPTV」，支持每天 18:00 自动更新（`XQ_LIVE_AUTOREFRESH=1`）。
+| 环境变量 | 默认值 | 说明 |
+|---|---|---|
+| `SERVER_PORT` | `7812` | OmniBox 监听端口（镜像内已设，通常无需改） |
+| `ADMIN_PATH` | `admin` | 管理端路径后缀，部署后修改即可生效 |
+| `TZ` | `Asia/Shanghai` | 时区 |
 
-所有数据都通过 **OmniBox 自身 API** 写入同一个 `/app/data/data.sqlite`，导入的爬虫和直播在 OmniBox 原生界面里直接可见、可直接运行，不需要二次配置。
+修改管理端后缀后重建/重启容器：
+
+```bash
+docker compose down
+# 编辑 docker-compose.yml 里的 ADMIN_PATH
+docker compose up -d --build
+```
+
+## 本地批量导入用法
+
+进入管理端 →「爬虫源管理」页，右下角出现「本地批量导入」按钮，点击后一次选择多个文件：
+
+- `.js` → 创建为 JS 爬虫（`type=js`）
+- `.py` → 创建为 Python 爬虫（`type=python`，落盘为 `index.py`）
+- `.txt` → 按 JS 处理（内容为脚本源码）
+
+导入进度与结果在按钮上方的面板里实时显示，完成后刷新页面即可在列表中看到新源。
 
 ## 项目结构
 
 ```
 .
-├── Dockerfile              # FROM lampon/omnibox:beta，安装并启动增强服务
-├── entrypoint.sh           # 同时启动 OmniBox 主程序(:7023) 与增强服务(:7812)
-├── docker-compose.yml      # 端口与数据卷配置（仅映射 7812）
-├── addon/                  # 增强服务
-│   ├── server.js           # 增强 API / 静态页 + 兜底反向代理
-│   ├── proxy.js            # 单端口反向代理（HTTP + WebSocket -> 7023）
-│   ├── github.js           # git clone 方式拉取 GitHub 仓库
-│   ├── omni.js             # 通过 OmniBox API 写入数据
-│   ├── lives.js            # 小七直播聚合
-│   ├── public/index.html   # 增强页
-│   └── package.json
-└── legacy/                 # 旧的独立实现（已废弃，仅作存档参考）
+├── Dockerfile              # FROM lampon/omnibox:beta，构建阶段改写静态资源
+├── entrypoint.sh           # 按 ADMIN_PATH 改写管理后缀，然后拉起原生 ./main
+├── docker-compose.yml      # 仅映射 7812；SERVER_PORT + ADMIN_PATH
+├── build/                  # 构建阶段用的静态改写脚本与资源
+│   ├── patch-static.py     # 覆盖 logo + 品牌替换 + 注入脚本 + 备份主 JS
+│   ├── logo-218.png        # 新 logo（对齐原生尺寸）
+│   ├── favicon.png         # 新站点图标源
+│   └── xq-local-import.js  # 内置到本地导入按钮
+├── legacy/                 # 旧的独立实现（已废弃，仅作存档参考）
+└── .github/workflows/      # CI
 ```
 
 ## CI

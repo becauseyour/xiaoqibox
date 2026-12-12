@@ -109,3 +109,64 @@ func TestLiveSourceIntervalFromOldDB(t *testing.T) {
 		t.Fatalf("迁移后无法设置间隔: %d", got.IntervalMin)
 	}
 }
+
+// TestBuiltinLiveSourceDeletable 内置源可被删除，且删除后重新初始化不会复活。
+func TestBuiltinLiveSourceDeletable(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	if err := st.SeedLiveSources(); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := st.ListLiveSources(false)
+	if len(list) != 3 {
+		t.Fatalf("初始内置源数量不对: %d", len(list))
+	}
+	for _, x := range list {
+		if !x.Builtin {
+			t.Fatalf("初始源应都是内置: %+v", x)
+		}
+		if err := st.DeleteLiveSource(x.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	left, _ := st.ListLiveSources(false)
+	if len(left) != 0 {
+		t.Fatalf("内置源未能删除: %d", len(left))
+	}
+
+	// 模拟进程重启：再次调用初始化，已删除的内置源不应回来
+	if err := st.SeedLiveSources(); err != nil {
+		t.Fatal(err)
+	}
+	again, _ := st.ListLiveSources(false)
+	if len(again) != 0 {
+		t.Fatalf("删除的内置源被重新播种: %d", len(again))
+	}
+}
+
+// TestSeedKeepsExistingBuiltin 老库已有内置源时只补标记，不重复插入。
+func TestSeedKeepsExistingBuiltin(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	// 模拟老库：已有一个内置源，但没有 live_seeded 标记
+	_, err = st.db.Exec(
+		`INSERT INTO live_sources(name,url,enabled,builtin,sort,created_at) VALUES('老内置源','https://x/l.m3u',1,1,0,1)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SeedLiveSources(); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := st.ListLiveSources(false)
+	if len(list) != 1 || list[0].Name != "老内置源" {
+		t.Fatalf("老库被重复播种: %+v", list)
+	}
+}

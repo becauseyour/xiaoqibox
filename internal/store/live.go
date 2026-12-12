@@ -22,28 +22,35 @@ var DefaultLiveSources = []string{
 	"https://raw.githubusercontent.com/akiralereal/iptv/main/IPTV-overseas.m3u",
 }
 
-// SeedLiveSources 初始化内置直播源：拆成若干条，便于单独开关。
+// liveSeededKey 标记内置源已初始化过。用它而不是「builtin=1 的数量」判断，
+// 这样管理员删除内置源后重启不会被重新播种回来。
+const liveSeededKey = "live_seeded"
+
+// SeedLiveSources 初始化内置直播源：仅在首次建库时播种一次。
+// 老库（没有标记但已有内置源）只补标记，不重复插入。
 func (s *Store) SeedLiveSources() error {
+	if s.Setting(liveSeededKey, "") == "1" {
+		return nil
+	}
 	var n int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM live_sources WHERE builtin=1`).Scan(&n); err != nil {
 		return err
 	}
-	if n > 0 {
-		return nil
-	}
-	names := []string{"内置源-1", "内置源-2", "内置源-3"}
-	for i, u := range DefaultLiveSources {
-		nm := names[i]
-		if i >= len(names) {
-			nm = "内置源-" + string(rune('0'+i))
+	if n == 0 {
+		names := []string{"内置源-1", "内置源-2", "内置源-3"}
+		for i, u := range DefaultLiveSources {
+			nm := names[i]
+			if i >= len(names) {
+				nm = "内置源-" + string(rune('0'+i))
+			}
+			if _, err := s.db.Exec(
+				`INSERT OR IGNORE INTO live_sources(name,url,epg,enabled,builtin,sort,interval_minutes,created_at)
+				 VALUES(?,?,?,1,1,?,0,?)`, nm, u, "", i, now()); err != nil {
+				return err
+			}
 		}
-		if _, err := s.db.Exec(
-			`INSERT OR IGNORE INTO live_sources(name,url,epg,enabled,builtin,sort,interval_minutes,created_at)
-			 VALUES(?,?,?,1,1,?,0,?)`, nm, u, "", i, now()); err != nil {
-			return err
-		}
 	}
-	return nil
+	return s.SetSetting(liveSeededKey, "1")
 }
 
 // ListLiveSources 列出直播源。
@@ -130,8 +137,8 @@ func (s *Store) SetLiveSourceEnabled(id int64, enabled bool) error {
 	return err
 }
 
-// DeleteLiveSource 删除自定义源（内置源不可删除）。
+// DeleteLiveSource 删除直播源（内置源也可删，删除后不会被重新播种）。
 func (s *Store) DeleteLiveSource(id int64) error {
-	_, err := s.db.Exec(`DELETE FROM live_sources WHERE id=? AND builtin=0`, id)
+	_, err := s.db.Exec(`DELETE FROM live_sources WHERE id=?`, id)
 	return err
 }

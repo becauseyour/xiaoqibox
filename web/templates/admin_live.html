@@ -87,12 +87,10 @@
             <button class="btn tiny" type="submit">启用</button>
           {{end}}
         </form>
-        {{if not .Builtin}}
-        <form method="post" action="/admin/live/delete" class="inline" onsubmit="return confirm('删除直播源 {{.Name}}？')">
+        <form method="post" action="/admin/live/delete" class="inline" onsubmit="return confirm('删除直播源 {{.Name}}？删除后不会自动恢复，如需恢复请按原地址重新添加。')">
           <input type="hidden" name="id" value="{{.ID}}">
           <button class="btn tiny danger" type="submit">删除</button>
         </form>
-        {{end}}
       </td>
     </tr>
   {{else}}

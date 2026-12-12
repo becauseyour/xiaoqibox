@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -33,7 +34,53 @@ const ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 
 // Fetch 拉取一个源的文本内容。
 func Fetch(ctx context.Context, url string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	text, _, err := fetchWithMirror(ctx, url)
+	return text, err
+}
+
+// githubRawMirrors 为 GitHub Raw 地址生成国内可达的镜像候选。
+// 国内服务器直连 raw.githubusercontent.com 常被 reset，失败时依次换镜像。
+// 非 GitHub Raw 地址原样返回，不影响用户自建源。
+func githubRawMirrors(u string) []string {
+	const prefix = "https://raw.githubusercontent.com/"
+	if !strings.HasPrefix(u, prefix) {
+		return []string{u}
+	}
+	rest := strings.TrimPrefix(u, prefix)
+	parts := strings.SplitN(rest, "/", 4)
+	if len(parts) < 4 {
+		return []string{u}
+	}
+	owner, repo, branch, path := parts[0], parts[1], parts[2], parts[3]
+	js := "https://cdn.jsdelivr.net/gh/" + owner + "/" + repo + "@" + branch + "/" + path
+	gh := "https://gh-proxy.com/" + u
+	fastly := "https://fastly.jsdelivr.net/gh/" + owner + "/" + repo + "@" + branch + "/" + path
+	return []string{u, js, gh, fastly}
+}
+
+// fetchWithMirror 依次尝试原地址与镜像，返回内容与最终成功的地址。
+func fetchWithMirror(ctx context.Context, url string) (string, string, error) {
+	var lastErr error
+	for _, u := range githubRawMirrors(url) {
+		text, err := fetchOnce(ctx, u)
+		if err == nil {
+			return text, u, nil
+		}
+		lastErr = err
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("无可用地址")
+	}
+	return "", "", lastErr
+}
+
+func fetchOnce(ctx context.Context, url string) (string, error) {
+	c, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(c, http.MethodGet, url, nil)
 	if err != nil {
 		return "", err
 	}
@@ -161,7 +208,8 @@ func isMetaEntry(name, group string) bool {
 // FetchAll 并发拉取多个源，返回合并后的频道与每源结果。
 type SourceResult struct {
 	Name     string
-	URL      string
+	URL      string // 原始地址
+	UsedURL  string // 实际成功的地址（镜像兜底时与 URL 不同）
 	Count    int
 	Err      error
 	Duration time.Duration
@@ -186,8 +234,8 @@ func FetchAll(ctx context.Context, sources map[string]string, order []string) ([
 			start := time.Now()
 			ctx2, cancel := context.WithTimeout(ctx, 25*time.Second)
 			defer cancel()
-			text, err := Fetch(ctx2, u)
-			r := SourceResult{Name: name, URL: u, Duration: time.Since(start), Err: err}
+			text, used, err := fetchWithMirror(ctx2, u)
+			r := SourceResult{Name: name, URL: u, UsedURL: used, Duration: time.Since(start), Err: err}
 			var list []Channel
 			if err == nil {
 				list = ParseM3U(text, name)
@@ -222,4 +270,12 @@ func FetchAll(ctx context.Context, sources map[string]string, order []string) ([
 		}
 	}
 	return merged, results
+}
+
+// hostOf 取 URL 的主机名，用于日志里简洁显示镜像来源。
+func hostOf(raw string) string {
+	if u, err := url.Parse(raw); err == nil {
+		return u.Host
+	}
+	return raw
 }

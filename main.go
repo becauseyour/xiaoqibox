@@ -148,9 +148,10 @@ func main() {
 	go func() {
 		time.Sleep(2 * time.Second)
 		base := srv.PublicBase()
+		log.Printf("当前订阅基址：%s（用浏览器打开页面后会自动校准为实际访问地址）", base)
 		log.Printf("客户端订阅地址：%s/playlist.m3u?token=<在「我的」页面查看>", base)
 		if strings.Contains(base, "127.0.0.1") {
-			log.Printf("提示：未能自动探测公网 IP，外部设备访问请设置 XQ_PUBLIC_BASE=http://你的IP:%s", cfg.Port)
+			log.Printf("提示：未能自动探测公网 IP，用浏览器从外网打开一次页面即可自动校准；也可设 XQ_PUBLIC_BASE=http://你的IP:%s", cfg.Port)
 		}
 	}()
 

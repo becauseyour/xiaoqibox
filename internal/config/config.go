@@ -102,5 +102,8 @@ func (c *Config) BaseURL(detected string) string {
 	if p == "" {
 		p = c.Port
 	}
+	if p == "" {
+		return "http://" + ip
+	}
 	return "http://" + ip + ":" + p
 }

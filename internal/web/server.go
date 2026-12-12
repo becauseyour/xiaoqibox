@@ -40,6 +40,11 @@ type Server struct {
 	baseIP   string
 	baseOnce sync.Once
 
+	// 对外地址自动校准：用户用 http://公网IP:映射端口 打开页面时，
+	// 从 Host 头学到真实端口，避免生成 7812 这种容器内端口的订阅地址。
+	observedMu   sync.RWMutex
+	observedBase string
+
 	loginGuard *guard
 }
 
@@ -237,6 +242,7 @@ func (s *Server) Handler() http.Handler {
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.observeHost(r)
 		// 基础安全头
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
@@ -530,8 +536,67 @@ func isPublicIPv4(s string) bool {
 }
 
 // PublicBase 返回订阅基址。
+// 优先级：手动配置 > 从用户访问 Host 自动学到的地址 > 探测公网 IP + 监听端口。
 func (s *Server) PublicBase() string {
+	if s.cfg.PublicBase != "" {
+		return s.cfg.PublicBase
+	}
+	s.observedMu.RLock()
+	ob := s.observedBase
+	s.observedMu.RUnlock()
+	if ob != "" {
+		return ob
+	}
 	return s.cfg.BaseURL(s.BaseIP())
+}
+
+// observeHost 从客户端实际访问用的 Host 学习对外地址。
+// 常见于宝塔/NAT 端口映射：容器里监听 7812，外面映射成 65333，
+// 光靠探测公网 IP 拿不到外部端口，必须看请求 Host。
+func (s *Server) observeHost(r *http.Request) {
+	if s.cfg.PublicBase != "" {
+		return
+	}
+	raw := strings.TrimSpace(r.Header.Get("X-Forwarded-Host"))
+	if raw == "" {
+		raw = strings.TrimSpace(r.Host)
+	}
+	if i := strings.IndexByte(raw, ','); i >= 0 {
+		raw = strings.TrimSpace(raw[:i])
+	}
+	if raw == "" || strings.ContainsAny(raw, "/\\@ \t") {
+		return
+	}
+	host := raw
+	if h, _, err := net.SplitHostPort(raw); err == nil {
+		host = h
+	}
+	scheme := "http"
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+
+	ip := net.ParseIP(host)
+	// 私网 / 本机访问一律忽略：健康检查、反代回源、本地 curl 都会带这种 Host，
+	// 采纳它们会把已经校准好的公网地址覆盖回 127.0.0.1 或容器端口。
+	if ip != nil && (ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified()) {
+		return
+	}
+	base := ""
+	{
+		if ip == nil && (!strings.Contains(host, ".") || strings.Contains(host, "..")) {
+			return
+		}
+		base = scheme + "://" + raw
+	}
+
+	s.observedMu.Lock()
+	changed := s.observedBase != base
+	s.observedBase = base
+	s.observedMu.Unlock()
+	if changed {
+		log.Printf("订阅地址已按访问方式校准为 %s", base)
+	}
 }
 
 // ensure context import used

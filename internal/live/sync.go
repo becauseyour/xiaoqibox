@@ -160,7 +160,11 @@ func (m *Manager) Sync(ctx context.Context) error {
 	for _, r := range results {
 		if r.Err == nil {
 			okCount++
-			m.logf("源 %s 成功：%d 个频道（%.1fs）", r.Name, r.Count, r.Duration.Seconds())
+			mirror := ""
+			if r.UsedURL != "" && r.UsedURL != r.URL {
+				mirror = "（经镜像 " + hostOf(r.UsedURL) + "）"
+			}
+			m.logf("源 %s 成功：%d 个频道（%.1fs）%s", r.Name, r.Count, r.Duration.Seconds(), mirror)
 		} else {
 			m.logf("源 %s 失败：%v", r.Name, r.Err)
 		}

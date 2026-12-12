@@ -290,15 +290,18 @@ func (s *Server) handleResolve(c *Ctx) {
 	var hdrs []string
 	if sp := s.spiderOf(ref); sp != nil {
 		// 爬虫：play 方法可能直接给直链，也可能给需要再解析的地址
+		var hdrMap map[string]string
 		if pr, perr := sp.Play(ctx, raw, v.Lines[lineIdx].Name); perr == nil && pr != nil {
 			if u := pr.ResolveURL(); u != "" {
 				raw = u
 			}
-			for k, val := range pr.Header {
-				hdrs = append(hdrs, k+"="+val)
-			}
+			hdrMap = pr.Header
 		}
 		playURL, hdrs = s.spiderPlayResolve(ctx, ref, raw)
+		// 爬虫自己声明的请求头优先（服务端解析给的会覆盖同名项，但不丢爬虫的）
+		for k, val := range hdrMap {
+			hdrs = setHeader(hdrs, k, val)
+		}
 	} else {
 		playURL, hdrs, err = s.vods.Client.ResolveForSite(ctx, raw, sitePlayOf(ref))
 	}

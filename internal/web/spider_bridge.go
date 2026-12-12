@@ -45,3 +45,15 @@ func (s *Server) spiderPlayResolve(ctx context.Context, x *store.Site, playURL s
 
 // IsDirect 判断是否可直接播放（导出成小工具，避免 web 层关心 vod 内部细节）。
 func IsDirect(u string) bool { return vod.IsDirectMedia(u) }
+
+// setHeader 在 "Key=Value" 列表里设置一项（同名替换，不重复追加）。
+func setHeader(list []string, k, v string) []string {
+	prefix := k + "="
+	for i, item := range list {
+		if strings.HasPrefix(item, prefix) {
+			list[i] = prefix + v
+			return list
+		}
+	}
+	return append(list, prefix+v)
+}

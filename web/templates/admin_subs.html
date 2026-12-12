@@ -30,6 +30,12 @@
     「影视源」在客户端里表现为不同的站点（点播内容），「直播源」在客户端里表现为不同的直播列表。
     想让客户端只看到你挑的那几个，就在下面建一个订阅方案。
   </p>
+
+  <div class="check-row">
+    <button class="btn" id="btn-check" type="button">检测地址是否真的可用</button>
+    <span class="muted small">电视上打不开、但电脑上能打开时，点这个定位原因</span>
+  </div>
+  <div id="check-out" class="check-out"></div>
 </section>
 
 <section class="panel">
@@ -121,8 +127,9 @@
         <td class="sub-txt">{{.LiveNamesShow}}</td>
         <td class="mono ellipsis" style="max-width:320px" title="{{.TVBoxURL}}">{{.TVBoxURL}}</td>
         <td class="nowrap">{{if .Enabled}}<span class="tag ok">启用</span>{{else}}<span class="tag">停用</span>{{end}}</td>
-        <td class="right nowrap" style="width:250px">
+        <td class="right nowrap" style="width:330px">
           <button class="btn tiny" data-copy="{{.TVBoxURL}}">复制地址</button>
+          <button class="btn tiny" data-copy="{{.M3UURL}}" title="{{.M3UURL}}">复制 M3U</button>
           <a class="btn tiny" href="/admin/subs?id={{.ID}}">编辑</a>
           <form method="post" action="/admin/subs/delete" class="inline"
                 onsubmit="return confirm('删除方案 {{.Name}}？')">
@@ -138,4 +145,35 @@
   </table>
 </section>
 
+<script>
+(function () {
+  var btn = document.getElementById('btn-check');
+  var out = document.getElementById('check-out');
+  if (!btn || !out) return;
+  btn.addEventListener('click', function () {
+    btn.disabled = true;
+    btn.textContent = '检测中…';
+    out.innerHTML = '';
+    fetch('/admin/selfcheck', { credentials: 'same-origin' })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        var cls = d.ok ? 'ok' : 'err';
+        var head = d.ok ? '✔ 地址可用' : '✘ 地址可能不可用';
+        out.innerHTML =
+          '<div class="test-res ' + cls + '">' +
+          '<b>' + head + '</b>（' + (d.ms || 0) + 'ms）<br>' +
+          '基址：' + d.base + '<br>' +
+          '方式：' + d.mode + '<br>' +
+          '自检返回：' + (d.http_code ? ('HTTP ' + d.http_code) : '连接失败') + '<br>' +
+          '结论：' + d.hint +
+          '</div>';
+      })
+      .catch(function () { out.innerHTML = '<div class="test-res err">检测请求失败</div>'; })
+      .then(function () {
+        btn.disabled = false;
+        btn.textContent = '检测地址是否真的可用';
+      });
+  });
+})();
+</script>
 {{end}}

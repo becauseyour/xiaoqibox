@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -202,13 +203,13 @@ func KeepFastest(channels []Channel, latency map[string]int, keep int) []Channel
 				failList = append(failList, c)
 			}
 		}
-		for i := 0; i < len(okList); i++ {
-			for j := i + 1; j < len(okList); j++ {
-				if okList[j].Latency < okList[i].Latency {
-					okList[i], okList[j] = okList[j], okList[i]
-				}
+		// 按测速耗时升序；耗时相同按源名稳定排序，避免每次刷新顺序乱跳
+		sort.SliceStable(okList, func(i, j int) bool {
+			if okList[i].Latency != okList[j].Latency {
+				return okList[i].Latency < okList[j].Latency
 			}
-		}
+			return okList[i].Source < okList[j].Source
+		})
 		picked := okList
 		if len(picked) > keep {
 			picked = picked[:keep]

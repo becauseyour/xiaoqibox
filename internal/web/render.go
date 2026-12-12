@@ -5,6 +5,8 @@ import (
 	"html/template"
 	"math"
 	"strings"
+
+	"github.com/becauseyour/xiaoqibox/internal/live"
 	"time"
 )
 
@@ -79,6 +81,14 @@ func templateFuncs() template.FuncMap {
 			return s
 		},
 		"hasPrefix": strings.HasPrefix,
+		"srcStat": func(list []live.SourceStat, name string) live.SourceStat {
+			for _, x := range list {
+				if x.Name == name {
+					return x
+				}
+			}
+			return live.SourceStat{Name: name}
+		},
 		"has": func(list []string, v string) bool {
 			for _, x := range list {
 				if x == v {

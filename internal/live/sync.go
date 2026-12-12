@@ -38,14 +38,13 @@ type Manager struct {
 	speedtest bool
 	keep      int
 
-	mu        sync.RWMutex
-	channels  []Channel
-	bySource  map[string][]Channel // 按直播源分组（订阅方案按源输出用）
-	groups    []Group
-	stats     Stats
-	playlist  string
-	syncing   bool
-	lastCache []Channel
+	mu       sync.RWMutex
+	channels []Channel
+	bySource map[string][]Channel // 按直播源分组（订阅方案按源输出用）
+	groups   []Group
+	stats    Stats
+	playlist string
+	syncing  bool
 }
 
 type cacheFile struct {
@@ -298,6 +297,56 @@ func (m *Manager) Playlist() string {
 		return string(b)
 	}
 	return "#EXTM3U\n"
+}
+
+// SourceStat 单个源的当前状态（管理端展示用）。
+type SourceStat struct {
+	Name   string `json:"name"`
+	Lines  int    `json:"lines"`  // 该源当前贡献的线路数
+	Unique int    `json:"unique"` // 该源去重后的频道数
+	OK     bool   `json:"ok"`     // 上次同步是否成功
+	Err    string `json:"err"`    // 失败原因
+	Millis int64  `json:"ms"`     // 拉取耗时
+}
+
+// SourceStats 汇总每个源当前的结果：成功与否、贡献多少频道。
+func (m *Manager) SourceStats() []SourceStat {
+	list, _ := m.st.ListLiveSources(false)
+
+	m.mu.RLock()
+	bySrc := m.bySource
+	res := append([]SourceResult(nil), m.stats.SourceRes...)
+	m.mu.RUnlock()
+
+	out := make([]SourceStat, 0, len(list))
+	for _, src := range list {
+		st := SourceStat{Name: src.Name, OK: true}
+		if chs, ok := bySrc[src.Name]; ok {
+			st.Lines = len(chs)
+			seen := map[string]bool{}
+			for _, c := range chs {
+				seen[Normalize(c.Name)] = true
+			}
+			st.Unique = len(seen)
+		}
+		for _, r := range res {
+			if r.Name != src.Name {
+				continue
+			}
+			st.Millis = r.Duration.Milliseconds()
+			if r.Err != nil {
+				st.OK = false
+				st.Err = r.Err.Error()
+			}
+			break
+		}
+		if !src.Enabled {
+			st.OK = false
+			st.Err = "已停用"
+		}
+		out = append(out, st)
+	}
+	return out
 }
 
 // SourceNames 返回当前已收录频道涉及的源名称。

@@ -41,10 +41,6 @@ type Server struct {
 	loginGuard *guard
 }
 
-type ctxKey string
-
-const userKey ctxKey = "user"
-
 // New 创建服务。
 func New(cfg *config.Config, st *store.Store, am *auth.Manager, lm *live.Manager, assets embed.FS) (*Server, error) {
 	sub, err := fs.Sub(assets, "web")
@@ -217,6 +213,7 @@ func (s *Server) Handler() http.Handler {
 		{method: "POST", pattern: "/admin/spiders/toggle", h: s.handleAdminSpiderToggle, auth: true, admin: true},
 		{method: "POST", pattern: "/admin/spiders/test", h: s.handleAdminSpiderTest, auth: true, admin: true},
 		{method: "GET", pattern: "/admin/sites/parse-test", h: s.handleAdminParseTest, auth: true, admin: true},
+		{method: "GET", pattern: "/admin/selfcheck", h: s.handleAdminSelfCheck, auth: true, admin: true},
 		{method: "GET", pattern: "/admin/subs", h: s.handleAdminSubs, auth: true, admin: true},
 		{method: "POST", pattern: "/admin/subs/save", h: s.handleAdminSubSave, auth: true, admin: true},
 		{method: "POST", pattern: "/admin/subs/delete", h: s.handleAdminSubDelete, auth: true, admin: true},

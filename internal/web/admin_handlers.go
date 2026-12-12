@@ -434,6 +434,7 @@ func (s *Server) handleAdminLive(c *Ctx) {
 	}
 	data := map[string]any{
 		"Sources":  list,
+		"SrcStats": s.live.SourceStats(),
 		"Stats":    s.live.Stats(),
 		"Base":     base,
 		"LiveURLs": urls,

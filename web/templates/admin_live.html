@@ -33,13 +33,17 @@
 
 <section class="panel nopad">
 <table class="tbl">
-  <thead><tr><th>名称</th><th>地址</th><th>类型</th><th>状态</th><th class="right" style="width:300px">操作</th></tr></thead>
+  <thead><tr><th>名称</th><th>地址</th><th>类型</th><th>当前贡献</th><th>状态</th><th class="right" style="width:300px">操作</th></tr></thead>
   <tbody>
   {{range .Sources}}
     <tr>
       <td><b>{{.Name}}</b></td>
       <td class="mono muted ellipsis" title="{{.URL}}">{{.URL}}</td>
       <td class="nowrap">{{if .Builtin}}<span class="tag gold">内置</span>{{else}}<span class="tag">自定义</span>{{end}}</td>
+      {{$st := srcStat $.SrcStats .Name}}
+      <td class="nowrap small">
+        {{if $st.Unique}}<b>{{$st.Unique}}</b> 频道 / {{$st.Lines}} 线路{{else}}<span class="muted">无数据</span>{{end}}
+      </td>
       <td>{{if .Enabled}}<span class="tag ok">启用</span>{{else}}<span class="tag">停用</span>{{end}}</td>
       <td class="right nowrap">
         <button class="btn tiny" data-copy="{{index $.LiveURLs .ID}}" title="{{index $.LiveURLs .ID}}">复制订阅</button>

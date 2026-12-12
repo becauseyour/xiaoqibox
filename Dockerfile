@@ -11,7 +11,7 @@ COPY addon/ /opt/xiaoqibox-addon/
 COPY entrypoint.sh /usr/local/bin/xq-entrypoint.sh
 RUN chmod +x /usr/local/bin/xq-entrypoint.sh
 
-# OmniBox 主程序 7023 + 增强页 7812
-EXPOSE 7023 7812
+# 单端口：7812 对外提供 OmniBox 主界面(/) 与增强页(/xq)；7023 仅容器内供代理转发
+EXPOSE 7812
 
 ENTRYPOINT ["/usr/local/bin/xq-entrypoint.sh"]

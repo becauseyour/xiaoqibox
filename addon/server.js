@@ -2,6 +2,7 @@
 // - GitHub 批量导入走 git clone，绕开 OmniBox 原生 github/import 的匿名 403 限流
 // - 本地 .js/.py 文件批量导入
 // - 小七直播多源聚合
+// - 单端口合并：对外只暴露 7812，根路径透传 OmniBox 主界面，/xq 为增强页
 // 数据全部通过 OmniBox 自身 API 写入，爬虫在 OmniBox 原生界面直接可用
 const express = require('express');
 const path = require('path');
@@ -10,23 +11,33 @@ const axios = require('axios');
 const { parseRepoUrl, cloneRepo, cleanup, isDisplayable } = require('./github');
 const omni = require('./omni');
 const lives = require('./lives');
+const { httpProxy, attachWsProxy } = require('./proxy');
 
 const PORT = process.env.ADDON_PORT || 7812;
 const DATA_DIR = path.join(__dirname, '../data');
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 
 const app = express();
-app.use(express.json({ limit: '50mb' }));
-app.use(express.static(path.join(__dirname, 'public')));
+const PUBLIC_DIR = path.join(__dirname, 'public');
 
-app.get('/api/xq/health', async (req, res) => {
+// ===== 增强页（单端口下挂在 /xq，静态资源与 m3u 都在该前缀下）=====
+app.get('/xq', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'index.html')));
+app.use('/xq', express.static(PUBLIC_DIR));
+
+// ===== 增强 API =====
+// 注意：express.json() 只挂在 /api/xq 上，绝不能全局 use，否则会消费掉
+// 要走代理转发给 OmniBox 的其它 POST 请求的 body，导致原生 POST API 失效。
+const xqApi = express.Router();
+xqApi.use(express.json({ limit: '50mb' }));
+
+xqApi.get('/health', async (req, res) => {
   let omniOk = false;
   try { const r = await axios.get(omni.BASE + '/health', { timeout: 5000 }); omniOk = r.data?.status === 'ok'; } catch (_) {}
-  res.json({ ok: true, omni: omniOk, omniApi: omni.BASE });
+  res.json({ ok: true, omni: omniOk, omniApi: omni.BASE, mode: 'single-port' });
 });
 
 // GitHub：用 git clone 取树，不受 REST API 限流
-app.post('/api/xq/github/tree', async (req, res) => {
+xqApi.post('/github/tree', async (req, res) => {
   const { url, token } = req.body;
   const p = parseRepoUrl(url);
   if (!p) return res.status(400).json({ error: '无法解析 GitHub 仓库地址' });
@@ -41,7 +52,7 @@ app.post('/api/xq/github/tree', async (req, res) => {
 });
 
 // GitHub：选中文件导入到 OmniBox（git clone 兜底 + 逐个创建源）
-app.post('/api/xq/github/import', async (req, res) => {
+xqApi.post('/github/import', async (req, res) => {
   const { url, token, paths } = req.body;
   const p = parseRepoUrl(url);
   if (!p) return res.status(400).json({ error: '无法解析仓库地址' });
@@ -70,7 +81,7 @@ app.post('/api/xq/github/import', async (req, res) => {
 });
 
 // 本地文件批量导入
-app.post('/api/xq/local/import', async (req, res) => {
+xqApi.post('/local/import', async (req, res) => {
   const files = req.body?.files;
   if (!Array.isArray(files) || !files.length) return res.status(400).json({ error: '未选择文件' });
   try {
@@ -91,18 +102,19 @@ app.post('/api/xq/local/import', async (req, res) => {
 });
 
 // 小七直播：聚合后托管 m3u 文件，再把 URL 写入 OmniBox IPTV（OmniBox 要求 M3U 类型必须提供 URL）
-app.post('/api/xq/lives/refresh', async (req, res) => {
+xqApi.post('/lives/refresh', async (req, res) => {
   try {
     const groups = await lives.buildGroups();
-    const liveDir = path.join(__dirname, 'public', 'lives');
+    const liveDir = path.join(PUBLIC_DIR, 'lives');
     if (!fs.existsSync(liveDir)) fs.mkdirSync(liveDir, { recursive: true });
+    // 单端口：m3u 文件通过 /xq/lives/ 对外提供
     const base = (req.body?.baseUrl || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
     const result = [];
     for (const g of groups) {
       try {
         const file = `xiaoqi-${encodeURIComponent(g.group)}.m3u`;
         fs.writeFileSync(path.join(liveDir, file), g.content, 'utf-8');
-        const url = `${base}/lives/${file}`;
+        const url = `${base}/xq/lives/${file}`;
         const r = await omni.addIptv(g.name, url, g.content);
         result.push({ name: g.name, count: g.count, id: r?.id, url });
       } catch (e) { result.push({ name: g.name, count: g.count, error: e.message }); }
@@ -110,6 +122,8 @@ app.post('/api/xq/lives/refresh', async (req, res) => {
     res.json({ ok: true, groups: result });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
+
+app.use('/api/xq', xqApi);
 
 // 每天 18:00 自动更新小七直播
 function scheduleLives() {
@@ -122,7 +136,16 @@ function scheduleLives() {
   }, t - now);
 }
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`XiaoQiBox 增强服务 http://0.0.0.0:${PORT} （OmniBox API: ${omni.BASE}）`);
+// ===== 兜底：其余全部反向代理到 OmniBox 原生界面/API（单端口关键）=====
+app.use(httpProxy);
+
+const server = app.listen(PORT, '0.0.0.0', () => {
+  console.log(`XiaoQiBox 单端口服务 http://0.0.0.0:${PORT}`);
+  console.log(`  /            -> OmniBox 原生主界面 (代理到 127.0.0.1:${process.env.OMNIBOX_PORT || 7023})`);
+  console.log(`  /xq          -> XiaoQiBox 增强页`);
+  console.log(`  /api/xq/*    -> 增强 API`);
   if (process.env.XQ_LIVE_AUTOREFRESH === '1') scheduleLives();
 });
+
+// WebSocket upgrade 一并转发，保证 OmniBox 前端实时能力可用
+attachWsProxy(server);

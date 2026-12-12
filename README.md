@@ -29,17 +29,19 @@ docker compose up -d --build
 ```bash
 docker build -t xiaoqibox:omnibox-beta .
 docker run -d --name xiaoqibox --restart unless-stopped \
-  -p 7023:7023 -p 7812:7812 \
+  -p 7812:7812 \
   -v /data:/app/data \
   -e TZ=Asia/Shanghai \
   -e XQ_LIVE_AUTOREFRESH=1 \
   xiaoqibox:omnibox-beta
 ```
 
-- **OmniBox 原生主界面**：`http://IP:7023`
-- **XiaoQiBox 增强页**：`http://IP:7812`
+**对外只需一个端口 7812：**
 
-> 注意端口：OmniBox 容器固定监听 **7023**（不读 `PORT` 环境变量）。`-p 7811:7811` 是错的，必须用 `7023:7023`。增强页用 7812，需额外映射。
+- **OmniBox 原生主界面**：`http://IP:7812`
+- **XiaoQiBox 增强页**：`http://IP:7812/xq`
+
+> 单端口原理：OmniBox 二进制固定监听容器内 **7023**（不读 `PORT`，也不对外），增强服务在 7812 做了一层反向代理——根路径与所有原生 API/静态资源透明转发给 OmniBox，`/xq` 与 `/api/xq/*` 由增强服务自己处理。WebSocket 也一并转发，OmniBox 的实时能力不受影响。因此不用再映射 7023，也不用 `-p 7811:7811`（那是错的）。
 
 ## 增强页功能
 
@@ -55,9 +57,10 @@ docker run -d --name xiaoqibox --restart unless-stopped \
 .
 ├── Dockerfile              # FROM lampon/omnibox:beta，安装并启动增强服务
 ├── entrypoint.sh           # 同时启动 OmniBox 主程序(:7023) 与增强服务(:7812)
-├── docker-compose.yml      # 端口与数据卷配置
+├── docker-compose.yml      # 端口与数据卷配置（仅映射 7812）
 ├── addon/                  # 增强服务
-│   ├── server.js           # API 与静态页
+│   ├── server.js           # 增强 API / 静态页 + 兜底反向代理
+│   ├── proxy.js            # 单端口反向代理（HTTP + WebSocket -> 7023）
 │   ├── github.js           # git clone 方式拉取 GitHub 仓库
 │   ├── omni.js             # 通过 OmniBox API 写入数据
 │   ├── lives.js            # 小七直播聚合

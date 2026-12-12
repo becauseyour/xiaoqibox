@@ -36,7 +36,8 @@ ul{padding-left:20px;font-size:.85rem;color:#8b949e;line-height:1.8}
 <div class="top">
   <h1>XiaoQiBox 增强</h1>
   <span class="sub">依赖 OmniBox Beta · 导入的爬虫直接出现在 OmniBox 原生界面</span>
-  <a href="/health" style="margin-left:auto;font-size:.85rem">健康检查</a>
+  <a href="/" style="margin-left:auto;font-size:.85rem">返回主界面</a>
+  <a href="/api/xq/health" style="font-size:.85rem">健康检查</a>
 </div>
 <div class="wrap">
   <div class="card">
@@ -79,7 +80,7 @@ ul{padding-left:20px;font-size:.85rem;color:#8b949e;line-height:1.8}
       <li>OmniBox Beta 原生已支持 JS / Python 爬虫、订阅、网盘、直播、解析、Emby 等，这些能力保持不变。</li>
       <li>本增强页只补 OmniBox 缺的部分：不限流的 GitHub 批量导入、本地批量导入、直播聚合。</li>
       <li>所有数据写入同一个 <code>/app/data/data.sqlite</code>，无需重复配置。</li>
-      <li>增强页地址：<code>http://IP:7812</code>；OmniBox 主界面：<code>http://IP:7023</code>。</li>
+      <li>单端口：<code>http://IP:7812</code> 打开 OmniBox 主界面，<code>http://IP:7812/xq</code> 打开本增强页；对外只需映射 7812。</li>
     </ul>
   </div>
 </div>

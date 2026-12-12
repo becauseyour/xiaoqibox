@@ -4,8 +4,8 @@
 机制（参考 akiralereal/iptv 的「定时从仓库更新，拉不到用内置版本」）：
 - 拉取结果缓存到持久化卷 /app/data/xq-live/，容器重建也不丢。
 - 每次运行：能拉到新数据就用新的并覆盖缓存；拉不到就读上次缓存继续用（降级，服务不中断）。
-- 写入 IPTV 用「覆盖式」：按名称匹配已有项则 PUT 更新，没有才 POST 新建，ID 稳定、不重复。
-- 清理 OmniBox 原生自带的 IPTV 源（所有非「小七直播-」开头的项），直播只留小七。
+- 写入 IPTV 用「覆盖式」：只管理「小七直播-」开头的项，按名称匹配则 PUT 更新、没有才 POST 新建，ID 稳定、不重复。
+- 用户手动添加的其它 IPTV 源一律保留，不会被自动更新删除（可选严格模式 XQ_LIVE_STRICT_CLEAN=1 才强制只留小七）。
 - 纯标准库实现，零新增依赖。
 
 用法: python3 xq-live-init.py <api_base> <static_assets_dir> [cache_dir]
@@ -219,7 +219,7 @@ def iptv_payload(name, url, content, base=None):
 
 
 def sync_iptv(files):
-    """覆盖式同步：小七分组按名称 PUT/POST；删除 OmniBox 自带的 IPTV 源。"""
+    """覆盖式同步：只管理小七分组（PUT/POST）；默认保留用户手动添加的其它源。"""
     items = list_iptv()
     # 列表读不到（如已设密码未提供 token）：跳过 DB 同步。
     # 直播源本身已由 write_m3u_files 覆盖 assets 文件完成更新，服务不受影响。
@@ -228,19 +228,25 @@ def sync_iptv(files):
         return
     by_name = {(x.get('name') or ''): x for x in items}
 
-    # 1) 删除所有非「小七直播-」开头的项 = 去掉 OmniBox 原生官方直播源
+    # 1) 严格模式（可选）：删除所有非「小七直播-」开头的项。
+    #    默认关闭——用户自己添加的直播源必须能长期保留，不被每日更新误删。
+    strict = os.environ.get('XQ_LIVE_STRICT_CLEAN', '').strip().lower() in ('1', 'true', 'yes')
     removed = 0
-    for x in items:
-        nm = x.get('name') or ''
-        if not nm.startswith('小七直播-'):
-            try:
-                api('DELETE', '/api/iptv', {'ids': [x.get('id')]})
-                removed += 1
-                log('已移除 OmniBox 自带直播源: %s' % nm)
-            except Exception as e:
-                log('移除自带源失败 %s: %s' % (nm, e))
-    if not removed:
-        log('无 OmniBox 自带直播源需要清理。')
+    if strict:
+        for x in items:
+            nm = x.get('name') or ''
+            if not nm.startswith('小七直播-'):
+                try:
+                    api('DELETE', '/api/iptv', {'ids': [x.get('id')]})
+                    removed += 1
+                    log('[严格模式] 已移除 IPTV 源: %s' % nm)
+                except Exception as e:
+                    log('移除失败 %s: %s' % (nm, e))
+        log('[严格模式] 已清理 %d 个非小七直播源。' % removed)
+    else:
+        others = [x.get('name') for x in items if not (x.get('name') or '').startswith('小七直播-')]
+        if others:
+            log('保留 %d 个用户手动添加的直播源: %s' % (len(others), ', '.join(others)))
 
     # 2) 小七分组：存在则更新，不存在则新建（ID 稳定，不重复）
     created = updated = 0
@@ -272,7 +278,7 @@ def sync_iptv(files):
     except Exception as e:
         log('设置默认分组失败（不影响使用）: %s' % e)
 
-    log('IPTV 同步完成：新建 %d / 更新 %d / 移除自带源 %d' % (created, updated, removed))
+    log('IPTV 同步完成：新建 %d / 更新 %d / 移除 %d（严格模式）' % (created, updated, removed))
 
 
 def main():

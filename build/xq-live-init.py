@@ -38,14 +38,27 @@ AUTH_TOKEN = os.environ.get('XQ_API_TOKEN', '').strip()
 SOURCE_NAME = '小七直播'
 M3U_FILENAME = 'xq-live.m3u'
 
-# 多源聚合：akiralereal(每日自动更新) + 主源频道全(1300+) + 海外/港澳台/特色兜底
+# 多源聚合：优先「公网高可达率」的域名型源。
+# 实测(公网)：vbskycn 307/309 可达(99%)，含大量卫视/地方台/影视轮播；
+# akira 主源(86%)+海外源(90%) 补充海外频道。
+# 注意：CCTV-1/5/6 等主流频道的公开源几乎全是电信内网 IP(39.13x)，公网无法播放，
+#       这是源本身的客观限制，故可播列表里可能不含这些频道（非本项目问题）。
+# 其余失效线路由「真实可播放测速」阶段自动剔除。
 SOURCES = [
+    'https://raw.githubusercontent.com/vbskycn/iptv/master/tv/iptv4.m3u',
     'https://raw.githubusercontent.com/akiralereal/iptv/main/IPTV.m3u',
     'https://raw.githubusercontent.com/akiralereal/iptv/main/IPTV-overseas.m3u',
+]
+
+# 可选补充源（默认关闭）：设为 XQ_LIVE_EXTRA_SOURCES=1 开启。
+# 这些源频道多但公网可达率低(zbefine 多为内网IP、aptv 约20%)，
+# 开启后依赖测速阶段过滤，适合追求频道数量、能接受测速更久的场景。
+EXTRA_SOURCES = [
     'https://raw.githubusercontent.com/zbefine/iptv/main/iptv.m3u',
     'https://raw.githubusercontent.com/Kimentanm/aptv/master/m3u/iptv.m3u',
-    'https://testingcf.jsdelivr.net/gh/YueChan/Live@main/IPTV.m3u',
 ]
+if os.environ.get('XQ_LIVE_EXTRA_SOURCES', '0').strip() in ('1', 'true', 'yes'):
+    SOURCES += EXTRA_SOURCES
 
 MAX_PER_GROUP = 2000
 GROUPS = ['央视', '卫视', '地方', '港澳台', '体育', '影视特色', '海外', '其他']
@@ -208,15 +221,23 @@ def save_cache(channels):
 
 
 # ---------- 线路测速层 ----------
+# 缓存版本：判断标准升级后改此值，旧缓存自动失效重测
+SPEEDTEST_CACHE_VER = 2
+
+
 def speedtest_path():
     return os.path.join(CACHE, 'speedtest.json')
 
 
 def load_speedtest():
-    """读上次测速结果 {url: latency_ms}；含时间戳用于 TTL 判断。"""
+    """读上次测速结果 {url: latency_ms}；含时间戳与版本，用于 TTL/版本判断。"""
     try:
         with open(speedtest_path(), encoding='utf-8') as f:
             d = json.load(f)
+        if d.get('ver') != SPEEDTEST_CACHE_VER:
+            log('测速缓存版本不匹配（旧 %s / 新 %s），将重新测速。'
+                % (d.get('ver'), SPEEDTEST_CACHE_VER))
+            return {}, ''
         return d.get('latency') or {}, d.get('tested_at', '')
     except Exception:
         return {}, ''
@@ -225,6 +246,7 @@ def load_speedtest():
 def save_speedtest(latency):
     os.makedirs(CACHE, exist_ok=True)
     data = {
+        'ver': SPEEDTEST_CACHE_VER,
         'tested_at': datetime.datetime.now().isoformat(timespec='seconds'),
         'count': len(latency),
         'latency': latency,
@@ -236,13 +258,45 @@ def save_speedtest(latency):
     log('测速结果已缓存：%d 条 -> %s' % (len(latency), speedtest_path()))
 
 
+# 内网 / 保留地址 / 电信 IPTV 内网段（公网不可达，直接判失败，避免误判为"快"）
+# 注：只匹配明确私有/保留段 + 电信 IPTV 专网段(39.13x/39.14x)，其余靠真实测速判定，
+#     避免误伤公网可用的 39.x / 107.x 正常线路。
+_PRIVATE_RE = re.compile(
+    r'^https?://(?:'
+    r'10\.|127\.|192\.168\.|169\.254\.|0\.0\.0\.0'          # 私有/回环/链路本地
+    r'|172\.(?:1[6-9]|2\d|3[01])\.'                          # 172.16-31
+    r'|39\.1[34][0-9]\.'                                     # 电信 IPTV 专网段 39.130-39.149
+    r')', re.I)
+
+
+def _is_playable_body(body, ctype):
+    """粗略判断响应是不是「可播放」的直播内容。"""
+    head = body[:512].lstrip().lower()
+    if head.startswith(b'#extm3u'):          # 标准 m3u8 播放列表
+        return True
+    if b'#extinf' in body[:2048].lower():     # 片段信息
+        return True
+    if ctype and any(k in ctype.lower() for k in ('mpegurl', 'video/', 'octet-stream', 'mp2t')):
+        return True                            # 直接返流
+    return len(body) > 64 and not head.startswith(b'<')  # 有足够二进制、不是 HTML 错误页
+
+
 def probe(url, timeout):
-    """测单条线路首包响应耗时（毫秒）；失败返回 None。只读取少量字节，不占带宽。"""
+    """真实可播放检测：内网地址直接判废；需拿到 m3u8/媒体流首包才算成功。
+    返回首包耗时（毫秒），失败返回 None。只读首包少量字节，不占带宽。"""
+    if _PRIVATE_RE.match(url):
+        return None
     t0 = time.monotonic()
     try:
-        req = urllib.request.Request(url, headers={'User-Agent': 'XiaoQiBox-Speedtest/1.0'})
+        req = urllib.request.Request(url, headers={
+            'User-Agent': 'Mozilla/5.0 (XiaoQiBox-Speedtest)',
+            'Accept': '*/*',
+        })
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            r.read(512)  # 读到数据即认为线路可用
+            body = r.read(1024)
+            ctype = r.headers.get('Content-Type', '')
+        if not _is_playable_body(body, ctype):
+            return None
         return int((time.monotonic() - t0) * 1000)
     except Exception:
         return None
@@ -259,7 +313,10 @@ def cache_is_fresh(tested_at):
 
 
 def keep_fastest_lines(channels):
-    """同名频道（按名字归并）测速，每个频道只保留响应最快的 SPEEDTEST_KEEP 条线路。"""
+    """对所有频道做真实可播放检测：
+    - 可播放线路按延迟排序；多线路频道只保留最快 SPEEDTEST_KEEP 条；
+    - 确认不可播放的频道默认剔除（避免用户点开转圈）；
+    - 安全阈值：若可播频道过少，判定为网络/鉴权限制，回退保留原列表。"""
     if not SPEEDTEST_ENABLED:
         log('线路测速已通过 XQ_SPEEDTEST=0 关闭，跳过精简。')
         return channels
@@ -267,12 +324,8 @@ def keep_fastest_lines(channels):
     by_name = {}
     for ch in channels:
         by_name.setdefault(ch['name'], []).append(ch)
-    multi = {n: lines for n, lines in by_name.items() if len(lines) > SPEEDTEST_KEEP}
-    if not multi:
-        log('无同名多线路频道需要精简（每频道线路数 <= %d）。' % SPEEDTEST_KEEP)
-        return channels
 
-    urls = {c['url'] for lines in multi.values() for c in lines}
+    all_urls = {c['url'] for c in channels}
     cached, tested_at = load_speedtest()
     fresh = cache_is_fresh(tested_at)
     if fresh:
@@ -280,30 +333,46 @@ def keep_fastest_lines(channels):
     else:
         cached = {}
 
-    todo = [u for u in urls if u not in cached]
+    todo = [u for u in all_urls if u not in cached]
     if todo:
-        log('测速：%d 个同名多线路频道，%d 条线路待检测（并发 %d，超时 %gs）'
-            % (len(multi), len(todo), SPEEDTEST_WORKERS, SPEEDTEST_TIMEOUT))
+        log('真实可播放检测：%d 个频道 / %d 条线路待测（并发 %d，超时 %gs）'
+            % (len(by_name), len(todo), SPEEDTEST_WORKERS, SPEEDTEST_TIMEOUT))
         with concurrent.futures.ThreadPoolExecutor(max_workers=SPEEDTEST_WORKERS) as ex:
             results = dict(zip(todo, ex.map(lambda u: probe(u, SPEEDTEST_TIMEOUT), todo)))
         for u, ms in results.items():
-            cached[u] = ms  # None 记为失败，TTL 内不再重复测
+            cached[u] = ms  # None 记为不可播，TTL 内不再重复测
         save_speedtest(cached)
 
-    # 每个频道按延迟升序，取最快 KEEP 条；测速失败的（None）排末尾兜底
-    out, trimmed = [], 0
+    keep_dead = os.environ.get('XQ_SPEEDTEST_KEEP_DEAD', '0').strip().lower() in ('1', 'true', 'yes')
+    out = []
+    alive_channels = 0
+    dropped_channels = 0
+    trimmed = 0
     for name, lines in by_name.items():
-        if name not in multi:
-            out.extend(lines)
-            continue
-        ranked = sorted(lines, key=lambda c: (cached.get(c['url']) is None,
-                                               cached.get(c['url']) or 0))
-        kept = ranked[:SPEEDTEST_KEEP]
-        trimmed += len(lines) - len(kept)
-        out.extend(kept)
-    ok = sum(1 for u in urls if cached.get(u) is not None)
-    log('线路精简完成：%d -> %d 条线路（每频道保留最快 %d 条，测速成功 %d/%d）'
-        % (len(channels), len(out), SPEEDTEST_KEEP, ok, len(urls)))
+        alive = [c for c in lines if cached.get(c['url']) is not None]
+        if alive:
+            alive.sort(key=lambda c: cached[c['url']])
+            kept = alive[:SPEEDTEST_KEEP]
+            out.extend(kept)
+            alive_channels += 1
+            trimmed += len(lines) - len(kept)
+        else:
+            # 全部线路不可播
+            if keep_dead:
+                out.extend(lines[:SPEEDTEST_KEEP])
+                trimmed += max(0, len(lines) - SPEEDTEST_KEEP)
+            else:
+                dropped_channels += 1
+
+    # 安全阈值：可播频道太少 → 疑似网络出口/鉴权限制，回退保留原列表，避免页面空白
+    if channels and alive_channels < max(3, int(len(by_name) * 0.15)):
+        log('⚠ 仅 %d/%d 个频道可播（低于安全阈值），疑似网络/鉴权受限，回退保留原列表。'
+            % (alive_channels, len(by_name)))
+        return channels
+
+    ok = sum(1 for u in all_urls if cached.get(u) is not None)
+    log('可播放精简完成：%d -> %d 条线路，可播频道 %d，剔除不可播 %d 个频道，测速成功 %d/%d'
+        % (len(channels), len(out), alive_channels, dropped_channels, ok, len(all_urls)))
     return out
 
 
@@ -348,9 +417,12 @@ def resolve_channels():
             break
 
     cached = load_cache()
-    if channels and cached and len(channels) < len(cached) * 0.6:
-        log('本次仅拉到 %d 频道，不足上次缓存 %d 的 60%%；判定为源站异常，保留缓存。'
-            % (len(channels), len(cached)))
+    total_sources = len(SOURCES)
+    # 防缩水只针对「源站异常抖动」：只有当有源失败、且新数据比旧缓存骤减时才保留旧缓存。
+    # 如果所有源都成功，即使频道数变少（如切换到更精简的可靠源）也采用新数据。
+    if channels and cached and ok < total_sources and len(channels) < len(cached) * 0.6:
+        log('本次仅拉到 %d 频道（%d/%d 源成功），不足上次缓存 %d 的 60%%；判定为源站异常，保留缓存。'
+            % (len(channels), ok, total_sources, len(cached)))
         return cached, False
     if channels:
         save_cache(channels)
@@ -361,8 +433,21 @@ def resolve_channels():
 
 # ---------- 写入层 ----------
 def group_channels(channels):
-    groups = {}
+    # 先剔除公网不可达的内网/保留地址线路：这类地址在任何公网客户端上都播不了，
+    # 留着只会让用户点了转圈。剔除后若为空则回退，避免页面空白。
+    kept, dropped = [], 0
     for ch in channels:
+        if _PRIVATE_RE.match(ch.get('url', '')):
+            dropped += 1
+        else:
+            kept.append(ch)
+    if dropped:
+        log('已剔除 %d 条内网/不可达线路（公网无法播放）' % dropped)
+    if not kept and channels:
+        log('⚠ 全部线路都是内网地址，回退保留原列表以免页面空白')
+        kept = channels
+    groups = {}
+    for ch in kept:
         groups.setdefault(big_group(ch['name'], ch['orig']), []).append(ch)
     log('分组结果: %s' % {k: len(v) for k, v in groups.items()})
     return groups
@@ -408,12 +493,33 @@ def iptv_payload(name, url, content, base=None):
     return {'name': name, 'url': url, 'content': content, 'type': 'm3u', 'isActive': active}
 
 
+def _is_omnibox_builtin(name):
+    """判断是否为 OmniBox 原生直播源（名字含 omnibox，如「Omnibox直播」）。"""
+    return 'omnibox' in (name or '').replace(' ', '').lower()
+
+
 def sync_iptv(content, total):
-    """把「小七直播」作为一条 IPTV 源写入；存在则更新、不存在则新建。"""
+    """把「小七直播」作为一条 IPTV 源写入；存在则更新、不存在则新建。
+    默认清理 OmniBox 原生自带直播源，避免电视/OK影视里出现两条。"""
     items = list_iptv()
     if items is None:
         log('无法读取 IPTV 列表，跳过数据库同步；直播源已通过 M3U 文件更新。')
         return
+
+    # 默认清理 OmniBox 原生直播源（如「Omnibox直播」）：它们不是我们的源，
+    # 留着会和「小七直播」并列显示。可用 XQ_LIVE_DROP_OMNIBOX=0 关闭此行为。
+    drop_omni = os.environ.get('XQ_LIVE_DROP_OMNIBOX', '1').strip().lower() not in ('0', 'false', 'no')
+    omni_removed = 0
+    if drop_omni:
+        for x in items:
+            nm = x.get('name') or ''
+            if _is_omnibox_builtin(nm) and nm != SOURCE_NAME:
+                try:
+                    api('DELETE', '/api/iptv', {'ids': [x.get('id')]})
+                    omni_removed += 1
+                    log('已清理 OmniBox 原生直播源: %s' % nm)
+                except Exception as e:
+                    log('清理 OmniBox 原生源失败 %s: %s' % (nm, e))
 
     # 严格模式：删除所有非「小七直播」的项（默认关闭）
     strict = os.environ.get('XQ_LIVE_STRICT_CLEAN', '').strip().lower() in ('1', 'true', 'yes')
@@ -430,7 +536,8 @@ def sync_iptv(content, total):
                     log('移除失败 %s: %s' % (nm, e))
         log('[严格模式] 已清理 %d 个其它 IPTV 源。' % removed)
     else:
-        others = [x.get('name') for x in items if (x.get('name') or '') != SOURCE_NAME]
+        others = [x.get('name') for x in items
+                  if (x.get('name') or '') != SOURCE_NAME and not _is_omnibox_builtin(x.get('name'))]
         if others:
             log('保留 %d 个用户手动添加的直播源: %s' % (len(others), ', '.join(others)))
 

@@ -21,6 +21,8 @@ const app = express();
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
 // ===== 增强页（单端口下挂在 /xq，静态资源与 m3u 都在该前缀下）=====
+// 控制中心：长按「我的」进入，聚合所有管理入口
+app.get('/xq/control', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'control.html')));
 app.get('/xq', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'index.html')));
 app.use('/xq', express.static(PUBLIC_DIR));
 

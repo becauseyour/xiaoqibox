@@ -12,7 +12,8 @@ RUN python3 /xq-build/patch-static.py /xq-build /app/static && rm -rf /xq-build
 
 # 启动脚本：按 ADMIN_PATH 改写管理端路由后缀，然后拉起原生主程序
 COPY entrypoint.sh /usr/local/bin/xq-entrypoint.sh
-RUN chmod +x /usr/local/bin/xq-entrypoint.sh
+COPY build/xq-live-init.py /usr/local/bin/xq-live-init.py
+RUN chmod +x /usr/local/bin/xq-entrypoint.sh /usr/local/bin/xq-live-init.py
 
 EXPOSE 7812
 

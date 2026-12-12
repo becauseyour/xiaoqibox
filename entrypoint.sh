@@ -34,6 +34,31 @@ fi
 # 让内置脚本知道当前管理后缀（放在 assets/ 下，才能被后端作为静态文件返回）
 printf "window.__XQ_ADMIN_PATH__ = '%s';\n" "$ADMIN_PATH" > "$ASSETS/xq-config.js"
 
-echo "[XiaoQiBox] 启动主程序，监听端口 ${SERVER_PORT:-7023} ..."
+PORT="${SERVER_PORT:-7023}"
+echo "[XiaoQiBox] 启动主程序，监听端口 ${PORT} ..."
 cd "$APP_DIR"
-exec ./main
+
+# 后台启动 OmniBox 主程序，容器生命周期跟随它
+./main &
+MAIN_PID=$!
+
+# 等待主程序就绪后初始化小七直播（首次部署自动写入 IPTV）
+LIVE_INIT="${XQ_LIVE_INIT:-/usr/local/bin/xq-live-init.py}"
+if [ -f "$LIVE_INIT" ]; then
+  (
+    for i in $(seq 1 30); do
+      if curl -fsS "http://127.0.0.1:${PORT}/health" >/dev/null 2>&1; then
+        echo "[XiaoQiBox] 主程序就绪，开始初始化小七直播..."
+        python3 "$LIVE_INIT" "http://127.0.0.1:${PORT}" "$ASSETS" || \
+          echo "[XiaoQiBox] 直播初始化跳过/失败（不影响主程序）"
+        exit 0
+      fi
+      sleep 1
+    done
+    echo "[XiaoQiBox] 等待主程序超时，跳过直播初始化"
+  ) &
+fi
+
+# 主程序退出则容器退出；转发终止信号
+trap 'kill "$MAIN_PID" 2>/dev/null || true' TERM INT
+wait "$MAIN_PID"

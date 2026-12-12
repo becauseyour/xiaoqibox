@@ -14,3 +14,6 @@ services:
       - TZ=Asia/Shanghai
       - SERVER_PORT=7812     # OmniBox 原生端口（不要用旧的 PORT=7811）
       - ADMIN_PATH=admin     # 管理端后缀：访问 http://IP:7812/admin ；部署后可改成任意值
+      # 小七直播播放列表基址。默认不用填（容器内回环地址，零配置即可用）。
+      # 仅在反向代理 / 外部域名访问导致播放列表拉取失败时才需要设置，例如：
+      # - XQ_PUBLIC_BASE=http://192.168.1.100:7812

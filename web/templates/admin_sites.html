@@ -53,11 +53,11 @@
   <tbody>
   {{range .Sites}}
     <tr>
-      <td class="mono">{{.Sort}}</td>
-      <td><b>{{.Name}}</b></td>
-      <td class="mono muted ellipsis" title="{{.API}}">{{.API}}</td>
-      <td>{{if .Enabled}}<span class="tag ok">启用</span>{{else}}<span class="tag">停用</span>{{end}}</td>
-      <td class="right nowrap">
+      <td class="mono" style="width:56px">{{.Sort}}</td>
+      <td class="nowrap" style="width:120px"><b>{{.Name}}</b></td>
+      <td class="mono muted" style="max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="{{.API}}">{{.API}}</td>
+      <td class="nowrap" style="width:72px">{{if .Enabled}}<span class="tag ok">启用</span>{{else}}<span class="tag">停用</span>{{end}}</td>
+      <td class="right nowrap" style="width:280px">
         <button class="btn tiny" type="button" data-test-api="{{.API}}">测试</button>
         <form method="post" action="/admin/sites/toggle" class="inline">
           <input type="hidden" name="id" value="{{.ID}}">

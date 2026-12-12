@@ -360,11 +360,12 @@ func (s *Server) clearSession(w http.ResponseWriter) {
 
 func (s *Server) baseData(c *Ctx) map[string]any {
 	d := map[string]any{
-		"SiteName": s.siteName(),
-		"User":     c.User,
-		"IsAdmin":  c.User != nil && c.User.IsAdmin(),
-		"Path":     c.R.URL.Path,
-		"Year":     time.Now().Year(),
+		"SiteName":   s.siteName(),
+		"User":       c.User,
+		"IsAdmin":    c.User != nil && c.User.IsAdmin(),
+		"DefaultPwd": c.User != nil && c.User.DefaultPwd,
+		"Path":       c.R.URL.Path,
+		"Year":       time.Now().Year(),
 	}
 	return d
 }

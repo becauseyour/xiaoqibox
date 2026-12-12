@@ -1,8 +1,8 @@
 package epg
 
 import (
-	"context"
 	"compress/gzip"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"

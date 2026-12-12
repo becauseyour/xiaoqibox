@@ -30,6 +30,7 @@ type User struct {
 	CreatedAt    int64
 	LastLoginAt  int64
 	LastLoginIP  string
+	DefaultPwd   bool // 仍在用默认密码，登录后应提醒修改
 }
 
 // IsAdmin 是否管理员。
@@ -57,8 +58,10 @@ func (s *Store) CreateUser(username, hash, role, invite string) (*User, error) {
 
 func scanUser(row interface{ Scan(...any) error }) (*User, error) {
 	var u User
+	var def int
 	err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.Status,
-		&u.InviteCode, &u.CreatedAt, &u.LastLoginAt, &u.LastLoginIP)
+		&u.InviteCode, &u.CreatedAt, &u.LastLoginAt, &u.LastLoginIP, &def)
+	u.DefaultPwd = def == 1
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -68,7 +71,7 @@ func scanUser(row interface{ Scan(...any) error }) (*User, error) {
 	return &u, nil
 }
 
-const userCols = `id,username,password_hash,role,status,invite_code,created_at,last_login_at,last_login_ip`
+const userCols = `id,username,password_hash,role,status,invite_code,created_at,last_login_at,last_login_ip,default_pwd`
 
 // UserByName 按用户名查。
 func (s *Store) UserByName(username string) (*User, error) {
@@ -110,9 +113,19 @@ func (s *Store) SetUserRole(id int64, role string) error {
 	return err
 }
 
-// SetUserPassword 改密码。
+// SetUserPassword 改密码；同时清除默认密码标记。
 func (s *Store) SetUserPassword(id int64, hash string) error {
-	_, err := s.db.Exec(`UPDATE users SET password_hash=? WHERE id=?`, hash, id)
+	_, err := s.db.Exec(`UPDATE users SET password_hash=?, default_pwd=0 WHERE id=?`, hash, id)
+	return err
+}
+
+// SetDefaultPwd 标记/清除「仍在用默认密码」。
+func (s *Store) SetDefaultPwd(id int64, yes bool) error {
+	v := 0
+	if yes {
+		v = 1
+	}
+	_, err := s.db.Exec(`UPDATE users SET default_pwd=? WHERE id=?`, v, id)
 	return err
 }
 

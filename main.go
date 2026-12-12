@@ -79,10 +79,10 @@ func main() {
 		return
 	}
 
-	// 管理员账号
+	// 管理员账号：未显式指定时统一用 admin，登录后页面会提醒尽快修改。
 	adminPwd := cfg.AdminPassword
 	if adminPwd == "" {
-		adminPwd = auth.RandomPassword(12)
+		adminPwd = "admin"
 	}
 	hash, err := auth.HashPassword(adminPwd)
 	if err != nil {
@@ -91,6 +91,16 @@ func main() {
 	created, err := st.EnsureAdmin(cfg.AdminUser, adminPwd, hash)
 	if err != nil {
 		log.Fatalf("初始化管理员失败: %v", err)
+	}
+	if created && adminPwd == "admin" {
+		_ = st.SetDefaultPwd(1, true)
+	}
+	// 老库升级：密码仍是 admin 的历史账号补上提醒标记（只校验一次，不常驻）。
+	users, _ := st.ListUsers()
+	for i := range users {
+		if !users[i].DefaultPwd && auth.CheckPassword(users[i].PasswordHash, "admin") {
+			_ = st.SetDefaultPwd(users[i].ID, true)
+		}
 	}
 	if created {
 		log.Printf("")

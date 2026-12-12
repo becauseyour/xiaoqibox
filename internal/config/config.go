@@ -11,7 +11,7 @@ type Config struct {
 	Port          string // 监听端口，默认 7812
 	DataDir       string // 数据目录，默认 /app/data
 	AdminUser     string // 初始管理员用户名
-	AdminPassword string // 初始管理员密码；为空则随机生成并打印
+	AdminPassword string // 初始管理员密码；未设置时统一用 admin（登录后会提醒修改）
 	SiteName      string // 站点名称
 	PublicBase    string // 对外访问基址，如 http://1.2.3.4:7812；为空自动探测
 	PublicPort    string // 对外端口（NAT 映射不同端口时用）

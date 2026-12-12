@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS users (
   invite_code   TEXT    NOT NULL DEFAULT '',
   created_at    INTEGER NOT NULL,
   last_login_at INTEGER NOT NULL DEFAULT 0,
-  last_login_ip TEXT    NOT NULL DEFAULT ''
+  last_login_ip TEXT    NOT NULL DEFAULT '',
+  default_pwd   INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS invites (

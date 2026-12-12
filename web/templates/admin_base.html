@@ -25,6 +25,14 @@
     </div>
   </div>
 </header>
+{{if .DefaultPwd}}
+<div class="pwd-warning">
+  <span class="pwd-warning-icon">!</span>
+  <span>管理员账号还在使用默认密码 <b>admin</b>，服务器公网暴露非常危险。请立即
+    <a href="/me">修改密码</a>。</span>
+  <a class="pwd-warning-go" href="/me">去修改</a>
+</div>
+{{end}}
 
 <div class="admin-layout">
   <aside class="admin-side">

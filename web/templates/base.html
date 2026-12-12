@@ -34,6 +34,14 @@
   </div>
 </header>
 {{end}}
+{{if .DefaultPwd}}
+<div class="pwd-warning">
+  <span class="pwd-warning-icon">!</span>
+  <span>你还在用默认密码 <b>admin</b>，存在安全风险。请立即到
+    <a href="/me">「我的 → 修改密码」</a>换成自己的密码。</span>
+  <a class="pwd-warning-go" href="/me">去修改</a>
+</div>
+{{end}}
 
 <main class="main {{if not .User}}main-plain{{end}}">
 {{template "content" .}}

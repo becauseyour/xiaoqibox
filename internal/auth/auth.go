@@ -17,8 +17,10 @@ import (
 
 // HashPassword 生成 bcrypt 哈希。
 func HashPassword(plain string) (string, error) {
-	if len(plain) < 6 {
-		return "", errors.New("密码至少 6 位")
+	// bcrypt 本身只要求非空；这里保留最宽松的校验，供系统默认账号（admin，5 位）使用。
+	// 用户自助改密码的业务限制（至少 6 位）在 web 层单独把关。
+	if len(plain) < 1 {
+		return "", errors.New("密码不能为空")
 	}
 	b, err := bcrypt.GenerateFromPassword([]byte(plain), bcrypt.DefaultCost)
 	if err != nil {

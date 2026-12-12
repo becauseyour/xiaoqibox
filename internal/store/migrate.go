@@ -26,6 +26,11 @@ func (s *Store) Migrate() error {
 	if err := s.migrateSites(); err != nil {
 		return err
 	}
+	if err := s.addColumns("users", []struct{ name, def string }{
+		{"default_pwd", "INTEGER NOT NULL DEFAULT 0"},
+	}); err != nil {
+		return err
+	}
 	if err := s.addColumns("subscriptions", []struct{ name, def string }{
 		{"aliases", "TEXT NOT NULL DEFAULT ''"},
 		{"owner_id", "INTEGER NOT NULL DEFAULT 0"},

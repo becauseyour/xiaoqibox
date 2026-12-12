@@ -14,12 +14,14 @@
 
 用法: python3 xq-live-init.py <api_base> <static_assets_dir> [cache_dir]
 """
+import concurrent.futures
 import datetime
 import json
 import os
 import re
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -50,6 +52,28 @@ GROUPS = ['央视', '卫视', '地方', '港澳台', '体育', '影视特色', '
 PROVINCES = ('北京|上海|天津|重庆|河北|山西|辽宁|吉林|黑龙江|江苏|浙江|安徽|福建|'
              '江西|山东|河南|湖北|湖南|广东|海南|四川|贵州|云南|陕西|甘肃|青海|'
              '内蒙古|广西|西藏|宁夏|新疆')
+
+# ---------- 线路测速配置（同名频道只保留最快 N 条线路） ----------
+def _env_int(name, default, lo, hi):
+    try:
+        return max(lo, min(hi, int(os.environ.get(name, default))))
+    except (TypeError, ValueError):
+        return default
+
+
+def _env_float(name, default, lo, hi):
+    try:
+        return max(lo, min(hi, float(os.environ.get(name, default))))
+    except (TypeError, ValueError):
+        return default
+
+
+SPEEDTEST_MODE = '--speedtest' in sys.argv
+SPEEDTEST_ENABLED = os.environ.get('XQ_SPEEDTEST', '1').strip().lower() not in ('0', 'false', 'no')
+SPEEDTEST_KEEP = _env_int('XQ_SPEEDTEST_KEEP', 2, 1, 10)          # 每个频道保留的最快线路数
+SPEEDTEST_WORKERS = _env_int('XQ_SPEEDTEST_WORKERS', 24, 1, 64)   # 并发测速线程数
+SPEEDTEST_TIMEOUT = _env_float('XQ_SPEEDTEST_TIMEOUT', 4, 1, 15)  # 单条线路超时（秒）
+SPEEDTEST_TTL_H = _env_float('XQ_SPEEDTEST_TTL_HOURS', 24, 1, 168)  # 测速结果缓存有效期（小时）
 
 
 def log(*a):
@@ -181,6 +205,106 @@ def save_cache(channels):
         json.dump(data, f, ensure_ascii=False)
     os.replace(tmp, cache_path())
     log('缓存已更新：%d 频道 -> %s' % (len(channels), cache_path()))
+
+
+# ---------- 线路测速层 ----------
+def speedtest_path():
+    return os.path.join(CACHE, 'speedtest.json')
+
+
+def load_speedtest():
+    """读上次测速结果 {url: latency_ms}；含时间戳用于 TTL 判断。"""
+    try:
+        with open(speedtest_path(), encoding='utf-8') as f:
+            d = json.load(f)
+        return d.get('latency') or {}, d.get('tested_at', '')
+    except Exception:
+        return {}, ''
+
+
+def save_speedtest(latency):
+    os.makedirs(CACHE, exist_ok=True)
+    data = {
+        'tested_at': datetime.datetime.now().isoformat(timespec='seconds'),
+        'count': len(latency),
+        'latency': latency,
+    }
+    tmp = speedtest_path() + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(data, f, ensure_ascii=False)
+    os.replace(tmp, speedtest_path())
+    log('测速结果已缓存：%d 条 -> %s' % (len(latency), speedtest_path()))
+
+
+def probe(url, timeout):
+    """测单条线路首包响应耗时（毫秒）；失败返回 None。只读取少量字节，不占带宽。"""
+    t0 = time.monotonic()
+    try:
+        req = urllib.request.Request(url, headers={'User-Agent': 'XiaoQiBox-Speedtest/1.0'})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            r.read(512)  # 读到数据即认为线路可用
+        return int((time.monotonic() - t0) * 1000)
+    except Exception:
+        return None
+
+
+def cache_is_fresh(tested_at):
+    if not tested_at:
+        return False
+    try:
+        t = datetime.datetime.fromisoformat(tested_at)
+        return (datetime.datetime.now() - t).total_seconds() < SPEEDTEST_TTL_H * 3600
+    except Exception:
+        return False
+
+
+def keep_fastest_lines(channels):
+    """同名频道（按名字归并）测速，每个频道只保留响应最快的 SPEEDTEST_KEEP 条线路。"""
+    if not SPEEDTEST_ENABLED:
+        log('线路测速已通过 XQ_SPEEDTEST=0 关闭，跳过精简。')
+        return channels
+
+    by_name = {}
+    for ch in channels:
+        by_name.setdefault(ch['name'], []).append(ch)
+    multi = {n: lines for n, lines in by_name.items() if len(lines) > SPEEDTEST_KEEP}
+    if not multi:
+        log('无同名多线路频道需要精简（每频道线路数 <= %d）。' % SPEEDTEST_KEEP)
+        return channels
+
+    urls = {c['url'] for lines in multi.values() for c in lines}
+    cached, tested_at = load_speedtest()
+    fresh = cache_is_fresh(tested_at)
+    if fresh:
+        log('复用 %s 的测速缓存（TTL %gh）' % (tested_at, SPEEDTEST_TTL_H))
+    else:
+        cached = {}
+
+    todo = [u for u in urls if u not in cached]
+    if todo:
+        log('测速：%d 个同名多线路频道，%d 条线路待检测（并发 %d，超时 %gs）'
+            % (len(multi), len(todo), SPEEDTEST_WORKERS, SPEEDTEST_TIMEOUT))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=SPEEDTEST_WORKERS) as ex:
+            results = dict(zip(todo, ex.map(lambda u: probe(u, SPEEDTEST_TIMEOUT), todo)))
+        for u, ms in results.items():
+            cached[u] = ms  # None 记为失败，TTL 内不再重复测
+        save_speedtest(cached)
+
+    # 每个频道按延迟升序，取最快 KEEP 条；测速失败的（None）排末尾兜底
+    out, trimmed = [], 0
+    for name, lines in by_name.items():
+        if name not in multi:
+            out.extend(lines)
+            continue
+        ranked = sorted(lines, key=lambda c: (cached.get(c['url']) is None,
+                                               cached.get(c['url']) or 0))
+        kept = ranked[:SPEEDTEST_KEEP]
+        trimmed += len(lines) - len(kept)
+        out.extend(kept)
+    ok = sum(1 for u in urls if cached.get(u) is not None)
+    log('线路精简完成：%d -> %d 条线路（每频道保留最快 %d 条，测速成功 %d/%d）'
+        % (len(channels), len(out), SPEEDTEST_KEEP, ok, len(urls)))
+    return out
 
 
 def resolve_channels():
@@ -335,20 +459,46 @@ def sync_iptv(content, total):
     log('IPTV 同步完成：内置源 1 条 / 移除 %d（严格模式）' % removed)
 
 
-def main():
-    log('=== 小七直播同步开始 %s ===' % datetime.datetime.now().isoformat(timespec='seconds'))
-    init_auth()
+def sync_full():
+    """主同步：拉源 -> 缓存 -> 全量 M3U -> 写 IPTV。快，保证部署即用。"""
     channels, fresh = resolve_channels()
     if not channels:
         log('无缓存也无新数据，本次跳过。')
-        return
+        return False
     groups = group_channels(channels)
     content, total = write_m3u_file(groups)
     try:
         sync_iptv(content, total)
     except Exception as e:
         log('IPTV 同步异常（直播文件仍可用）: %s' % e)
-    log('=== 小七直播同步结束（%s）===' % ('在线更新' if fresh else '缓存降级'))
+    log('=== 小七直播同步结束（%s，%d 条线路）===' % ('在线更新' if fresh else '缓存降级', total))
+    return True
+
+
+def refine_speedtest():
+    """测速精简：读缓存 -> 每频道测速保留最快 N 条 -> 覆盖 M3U -> 更新 IPTV 内容。"""
+    channels = load_cache()
+    if not channels:
+        log('无缓存频道，跳过测速精简（请先完成一次主同步）。')
+        return
+    channels = keep_fastest_lines(channels)
+    groups = group_channels(channels)
+    content, total = write_m3u_file(groups)
+    try:
+        sync_iptv(content, total)
+    except Exception as e:
+        log('测速后 IPTV 内容更新异常（M3U 文件已生效）: %s' % e)
+    log('=== 小七直播测速精简结束（%d 条线路）===' % total)
+
+
+def main():
+    mode = '--speedtest' if SPEEDTEST_MODE else '同步'
+    log('=== 小七直播%s开始 %s ===' % (mode, datetime.datetime.now().isoformat(timespec='seconds')))
+    init_auth()
+    if SPEEDTEST_MODE:
+        refine_speedtest()
+    else:
+        sync_full()
 
 
 if __name__ == '__main__':

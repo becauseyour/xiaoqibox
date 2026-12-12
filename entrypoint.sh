@@ -55,6 +55,11 @@ if [ -f "$LIVE_INIT" ]; then
   INTERVAL_S=$((INTERVAL_H * 3600))
   echo "[XiaoQiBox] 小七直播自动更新间隔: ${INTERVAL_H} 小时"
 
+  # 线路测速开关（默认开启）：与 Python 端 XQ_SPEEDTEST 判断保持一致
+  SPEEDTEST_FLAG="${XQ_SPEEDTEST:-1}"
+  case "$SPEEDTEST_FLAG" in 0|false|no|FALSE|NO|False) SPEEDTEST_ON=0;; *) SPEEDTEST_ON=1;; esac
+  echo "[XiaoQiBox] 线路测速精简: $([ "$SPEEDTEST_ON" = 1 ] && echo 开启 || echo 关闭)（每频道保留最快 ${XQ_SPEEDTEST_KEEP:-2} 条）"
+
   (
     # 等待主程序就绪
     ready=0
@@ -66,16 +71,27 @@ if [ -f "$LIVE_INIT" ]; then
       echo "[XiaoQiBox] 等待主程序超时，小七直播初始化跳过"
       exit 0
     fi
-    # 首次同步
-    echo "[XiaoQiBox] 首次初始化小七直播..."
+    # 首次同步：先写全量 M3U，保证部署即用、打开电视立刻有频道
+    echo "[XiaoQiBox] 首次初始化小七直播（全量）..."
     python3 "$LIVE_INIT" "http://127.0.0.1:${PORT}" "$ASSETS" "$LIVE_CACHE" || \
       echo "[XiaoQiBox] 首次直播初始化跳过/失败（不影响主程序）"
+    # 首次测速精简（串行，避免与全量写入互相覆盖；失败则沿用全量列表）
+    if [ "$SPEEDTEST_ON" = 1 ]; then
+      echo "[XiaoQiBox] 首次线路测速精简（每频道保留最快线路）..."
+      python3 "$LIVE_INIT" "http://127.0.0.1:${PORT}" "$ASSETS" "$LIVE_CACHE" --speedtest || \
+        echo "[XiaoQiBox] 首次测速精简跳过/失败（沿用全量列表）"
+    fi
     # 定时覆盖更新
     while true; do
       sleep "$INTERVAL_S"
       echo "[XiaoQiBox] 定时更新小七直播..."
       python3 "$LIVE_INIT" "http://127.0.0.1:${PORT}" "$ASSETS" "$LIVE_CACHE" || \
         echo "[XiaoQiBox] 本次定时更新失败，沿用缓存"
+      if [ "$SPEEDTEST_ON" = 1 ]; then
+        echo "[XiaoQiBox] 定时线路测速精简..."
+        python3 "$LIVE_INIT" "http://127.0.0.1:${PORT}" "$ASSETS" "$LIVE_CACHE" --speedtest || \
+          echo "[XiaoQiBox] 本次测速精简失败，沿用上次结果"
+      fi
     done
   ) &
   LIVE_PID=$!

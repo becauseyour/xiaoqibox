@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/becauseyour/xiaoqibox/internal/store"
 	"github.com/becauseyour/xiaoqibox/internal/vod"
 )
 
@@ -169,6 +169,10 @@ func (s *Server) handleMe(c *Ctx) {
 	switch c.Query("ok") {
 	case "pwd":
 		okMsg = "密码已更新"
+	case "sub":
+		okMsg = "方案已保存"
+	case "subdel":
+		okMsg = "方案已删除"
 	}
 	switch c.Query("err") {
 	case "old":
@@ -177,34 +181,40 @@ func (s *Server) handleMe(c *Ctx) {
 		errMsg = "新密码至少 6 位且两次输入一致"
 	case "fail":
 		errMsg = "修改失败，请重试"
+	case "name":
+		errMsg = "方案名称不能为空，且不超过 40 个字"
+	case "limit":
+		errMsg = "最多只能建 20 个方案，先删掉不用的"
+	case "denied":
+		errMsg = "这个方案不属于你，不能修改"
+	case "save":
+		errMsg = "方案保存失败，请重试"
 	}
-	// 管理员建好的订阅方案，用户在这里直接复制
-	tok := s.playlistToken(c.User.ID)
-	base := s.PublicBase()
-	subs, _ := s.st.ListSubscriptions()
-	type subItem struct {
-		Name     string
-		Slug     string
-		TVBoxURL string
-		M3UURL   string
-	}
-	subList := make([]subItem, 0, len(subs))
-	for _, x := range subs {
-		if !x.Enabled {
-			continue
+
+	// 方案编辑：只能编辑自己的（或管理员编辑全局方案）
+	var edit *store.Subscription
+	if id := parseID(c.Query("sub")); id > 0 {
+		if sub, err := s.st.SubscriptionByID(id); err == nil {
+			if sub.OwnerID == c.User.ID || (c.User.IsAdmin() && sub.OwnerID == 0) {
+				edit = sub
+			}
 		}
-		subList = append(subList, subItem{
-			Name:     x.Name,
-			Slug:     x.Slug,
-			TVBoxURL: base + "/sub/" + url.PathEscape(x.Slug) + ".json?token=" + tok,
-			M3UURL:   base + "/sub/" + url.PathEscape(x.Slug) + ".m3u?token=" + tok,
-		})
+	}
+	sp, lp := s.pickLists(edit)
+	editSites, editLives := []string{}, []int64{}
+	if edit != nil {
+		editSites, editLives = edit.SiteNames(), edit.LiveSourceIDs()
 	}
 
 	data := map[string]any{
 		"History":       hist,
 		"Favs":          favs,
-		"Subs":          subList,
+		"MySubs":        s.mySubViews(c.User),
+		"SitePicks":     sp,
+		"LivePicks":     lp,
+		"EditSub":       edit,
+		"EditSites":     editSites,
+		"EditLives":     editLives,
 		"OK":            okMsg,
 		"Error":         errMsg,
 		"Base":          s.PublicBase(),

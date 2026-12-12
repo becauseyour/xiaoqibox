@@ -25,6 +25,13 @@
       <td class="mono ellipsis" title="{{.M3UURL}}">{{.M3UURL}}</td>
       <td class="right nowrap"><button class="btn tiny" data-copy="{{.M3UURL}}">复制</button></td>
     </tr>
+    {{if .HasEPG}}
+    <tr>
+      <th>节目单（EPG，合并全部源）</th>
+      <td class="mono ellipsis" title="{{.EPGURL}}">{{.EPGURL}}</td>
+      <td class="right nowrap"><button class="btn tiny" data-copy="{{.EPGURL}}">复制</button></td>
+    </tr>
+    {{end}}
   </table>
   <p class="muted small mt">
     「影视源」在客户端里表现为不同的站点（点播内容），「直播源」在客户端里表现为不同的直播列表。
@@ -63,19 +70,23 @@
       <div class="pick-box">
         <div class="pick-head">
           <b>影视源</b>
-          <span class="muted small">不勾 = 全部</span>
+          <span class="muted small">不勾 = 全部 · 右侧可改名</span>
         </div>
         <div class="pick-list">
-          {{range .Sites}}
-            <label class="pick-item">
-              <input type="checkbox" name="sites" value="{{.Name}}"
-                {{if has $.EditSites .Name}}checked{{end}}>
-              <span class="pick-name">{{.Name}}</span>
-              <span class="pick-tag">
-                {{if eq .Kind "spider"}}爬虫{{else if eq .Kind "tvbox"}}解析{{else}}采集{{end}}
-              </span>
-              {{if not .Enabled}}<span class="pick-off">已停用</span>{{end}}
-            </label>
+          {{range .SitePicks}}
+            <div class="pick-item">
+              <label class="pick-main">
+                <input type="checkbox" name="sites" value="{{.Name}}"
+                  {{if has $.EditSites .Name}}checked{{end}}>
+                <span class="pick-name">{{.Name}}</span>
+                <span class="pick-tag">
+                  {{if eq .Kind "spider"}}爬虫{{else if eq .Kind "tvbox"}}解析{{else}}采集{{end}}
+                </span>
+                {{if not .Enabled}}<span class="pick-off">已停用</span>{{end}}
+              </label>
+              <input class="alias-inp" type="text" name="sa:{{.Name}}" value="{{.Alias}}"
+                     placeholder="改名" title="只改客户端里显示的名字，接口仍用原名">
+            </div>
           {{else}}
             <p class="muted small">还没有资源站，先去「资源站」加几个。</p>
           {{end}}
@@ -85,17 +96,21 @@
       <div class="pick-box">
         <div class="pick-head">
           <b>直播源</b>
-          <span class="muted small">不勾 = 全部</span>
+          <span class="muted small">不勾 = 全部 · 右侧可改名</span>
         </div>
         <div class="pick-list">
-          {{range .Lives}}
-            <label class="pick-item">
-              <input type="checkbox" name="lives" value="{{.ID}}"
-                {{if hasID $.EditLives .ID}}checked{{end}}>
-              <span class="pick-name">{{.Name}}</span>
-              {{if .Builtin}}<span class="pick-tag">内置</span>{{end}}
-              {{if not .Enabled}}<span class="pick-off">已停用</span>{{end}}
-            </label>
+          {{range .LivePicks}}
+            <div class="pick-item">
+              <label class="pick-main">
+                <input type="checkbox" name="lives" value="{{.ID}}"
+                  {{if hasID $.EditLives .ID}}checked{{end}}>
+                <span class="pick-name">{{.Name}}</span>
+                {{if .Builtin}}<span class="pick-tag">内置</span>{{end}}
+                {{if not .Enabled}}<span class="pick-off">已停用</span>{{end}}
+              </label>
+              <input class="alias-inp" type="text" name="la:{{.ID}}" value="{{.Alias}}"
+                     placeholder="改名" title="只改客户端里显示的名字">
+            </div>
           {{else}}
             <p class="muted small">还没有直播源，先去「直播源」加一个。</p>
           {{end}}
@@ -113,19 +128,20 @@
 <section class="panel nopad">
   <div class="panel-head">
     <h2>已创建的方案</h2>
-    <span class="muted small">共 {{.Total}} 个</span>
+    <span class="muted small">共 {{.Total}} 个 · 用户也可以在自己的「我的」页建私有方案</span>
   </div>
   <table class="tbl">
     <thead>
-      <tr><th>名称</th><th>影视源</th><th>直播源</th><th>TVBox / OK影视 地址</th><th>状态</th><th class="right">操作</th></tr>
+      <tr><th>名称</th><th>归属</th><th>影视源</th><th>直播源</th><th>TVBox / OK影视 地址</th><th>状态</th><th class="right">操作</th></tr>
     </thead>
     <tbody>
     {{range .Subs}}
       <tr>
         <td class="nowrap"><b>{{.Name}}</b><div class="mono muted tiny">/sub/{{.Slug}}</div></td>
+        <td class="nowrap small">{{.OwnerName}}</td>
         <td class="sub-txt">{{.SiteNamesShow}}</td>
         <td class="sub-txt">{{.LiveNamesShow}}</td>
-        <td class="mono ellipsis" style="max-width:320px" title="{{.TVBoxURL}}">{{.TVBoxURL}}</td>
+        <td class="mono ellipsis" style="max-width:300px" title="{{.TVBoxURL}}">{{.TVBoxURL}}</td>
         <td class="nowrap">{{if .Enabled}}<span class="tag ok">启用</span>{{else}}<span class="tag">停用</span>{{end}}</td>
         <td class="right nowrap" style="width:330px">
           <button class="btn tiny" data-copy="{{.TVBoxURL}}">复制地址</button>
@@ -139,7 +155,7 @@
         </td>
       </tr>
     {{else}}
-      <tr><td colspan="6" class="muted">还没有方案。上面的默认地址已经能用，建方案只是为了挑源。</td></tr>
+      <tr><td colspan="7" class="muted">还没有方案。上面的默认地址已经能用，建方案只是为了挑源。</td></tr>
     {{end}}
     </tbody>
   </table>

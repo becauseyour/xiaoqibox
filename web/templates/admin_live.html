@@ -1,6 +1,8 @@
 {{define "content"}}
 <h1 class="page-title">直播源</h1>
 
+{{if .Notice}}<div class="alert ok">{{.Notice}}</div>{{end}}
+
 <section class="panel">
   <h2>同步状态</h2>
   <div class="stat-grid">
@@ -26,14 +28,18 @@
   <form method="post" action="/admin/live/add" class="form inline-form">
     <label><span>名称</span><input type="text" name="name" placeholder="如：自建源" required></label>
     <label class="grow"><span>M3U 地址</span><input type="url" name="url" placeholder="https://example.com/live.m3u" required></label>
+    <label class="grow"><span>EPG 地址（可留空）</span><input type="url" name="epg" placeholder="https://example.com/epg.xml"></label>
     <button class="btn primary" type="submit">添加</button>
   </form>
-  <p class="muted small">支持 M3U 与 TXT（<code>分组,#genre#</code> 格式）。分组会按源里的 <code>group-title</code> 自动归类。</p>
+  <p class="muted small">
+    支持 M3U 与 TXT（<code>分组,#genre#</code> 格式），分组按源里的 <code>group-title</code> 自动归类。
+    EPG 是 XMLTV 节目单地址，填了之后客户端就能显示「正在播什么」，不填不影响看电视。
+  </p>
 </section>
 
 <section class="panel nopad">
 <table class="tbl">
-  <thead><tr><th>名称</th><th>地址</th><th>类型</th><th>当前贡献</th><th>状态</th><th class="right" style="width:300px">操作</th></tr></thead>
+  <thead><tr><th>名称</th><th>地址</th><th>类型</th><th>当前贡献</th><th>节目单</th><th>状态</th><th class="right" style="width:270px">操作</th></tr></thead>
   <tbody>
   {{range .Sources}}
     <tr>
@@ -43,6 +49,18 @@
       {{$st := srcStat $.SrcStats .Name}}
       <td class="nowrap small">
         {{if $st.Unique}}<b>{{$st.Unique}}</b> 频道 / {{$st.Lines}} 线路{{else}}<span class="muted">无数据</span>{{end}}
+      </td>
+      <td class="epg-cell">
+        <details>
+          <summary>{{if .EPG}}<span class="tag ok">已配</span> <span class="muted tiny">{{index $.EPGHosts .ID}}</span>{{else}}<span class="muted small">未配置</span>{{end}}</summary>
+          <form method="post" action="/admin/live/epg" class="epg-form">
+            <input type="hidden" name="id" value="{{.ID}}">
+            <input type="url" name="epg" value="{{.EPG}}" placeholder="https://example.com/epg.xml">
+            <button class="btn tiny" type="submit">保存</button>
+            <button class="btn tiny" type="button" data-epg-test="{{.ID}}">测试</button>
+          </form>
+          <div class="epg-out" data-epg-out="{{.ID}}"></div>
+        </details>
       </td>
       <td>{{if .Enabled}}<span class="tag ok">启用</span>{{else}}<span class="tag">停用</span>{{end}}</td>
       <td class="right nowrap">
@@ -66,7 +84,7 @@
       </td>
     </tr>
   {{else}}
-    <tr><td colspan="5" class="muted">还没有直播源。</td></tr>
+    <tr><td colspan="7" class="muted">还没有直播源。</td></tr>
   {{end}}
   </tbody>
 </table>
@@ -86,6 +104,13 @@
       <td class="mono ellipsis" title="{{.AllM3U}}">{{.AllM3U}}</td>
       <td class="right nowrap"><button class="btn tiny" data-copy="{{.AllM3U}}">复制</button></td>
     </tr>
+    {{if .HasEPG}}
+    <tr>
+      <th>节目单（EPG，合并全部源）</th>
+      <td class="mono ellipsis" title="{{.AllEPG}}">{{.AllEPG}}</td>
+      <td class="right nowrap"><button class="btn tiny" data-copy="{{.AllEPG}}">复制</button></td>
+    </tr>
+    {{end}}
   </table>
   <p class="muted small mt">
     只想订某几个源？去「订阅」页建一个方案，勾选要的影视源和直播源，会生成专属地址。
@@ -93,4 +118,31 @@
   </p>
 </section>
 
+<script>
+(function () {
+  document.querySelectorAll('[data-epg-test]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var id = btn.getAttribute('data-epg-test');
+      var out = document.querySelector('[data-epg-out="' + id + '"]');
+      if (!out) return;
+      btn.disabled = true;
+      out.innerHTML = '<span class="muted small">测试中…</span>';
+      fetch('/admin/live/epg-test?id=' + encodeURIComponent(id), { credentials: 'same-origin' })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          var cls = d.ok ? 'ok' : 'err';
+          var txt = d.ok
+            ? '<b>✔ 可用</b> ' + d.channels + ' 个频道 / ' + d.programs + ' 条节目，' +
+              Math.round(d.bytes / 1024) + 'KB，' + d.millis + 'ms' +
+              (d.sample && d.sample.length ? '<br>示例：' + d.sample.join('、') : '')
+            : '<b>✘ 不可用</b> ' + (d.err || '') ;
+          out.innerHTML = '<div class="test-res ' + cls + '">' + txt +
+            '<br><span class="muted small">' + (d.hint || '') + '</span></div>';
+        })
+        .catch(function () { out.innerHTML = '<div class="test-res err">测试请求失败</div>'; })
+        .then(function () { btn.disabled = false; });
+    });
+  });
+})();
+</script>
 {{end}}

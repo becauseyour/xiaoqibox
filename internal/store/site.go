@@ -74,10 +74,9 @@ func (s *Store) ListSites(enabledOnly bool) ([]Site, error) {
 	return out, rows.Err()
 }
 
-// SiteByName 按名称查。
-// migrateSites 为旧库补上爬虫相关字段（SQLite 加列很便宜，重复执行用 IF NOT EXISTS 兜住）。
+// migrateSites 为旧库补上爬虫相关字段。
 func (s *Store) migrateSites() error {
-	cols := []struct{ name, def string }{
+	return s.addColumns("sites", []struct{ name, def string }{
 		{"kind", "TEXT NOT NULL DEFAULT 'collect'"},
 		{"parse_api", "TEXT NOT NULL DEFAULT ''"},
 		{"parse_type", "INTEGER NOT NULL DEFAULT 0"},
@@ -87,23 +86,10 @@ func (s *Store) migrateSites() error {
 		{"ext", "TEXT NOT NULL DEFAULT ''"},
 		{"script", "TEXT NOT NULL DEFAULT ''"},
 		{"lang", "TEXT NOT NULL DEFAULT 'js'"},
-	}
-	for _, c := range cols {
-		var n int
-		err := s.db.QueryRow(
-			`SELECT COUNT(*) FROM pragma_table_info('sites') WHERE name=?`, c.name).Scan(&n)
-		if err != nil {
-			return err
-		}
-		if n > 0 {
-			continue
-		}
-		if _, err := s.db.Exec(`ALTER TABLE sites ADD COLUMN ` + c.name + ` ` + c.def); err != nil {
-			return err
-		}
-	}
-	return nil
+	})
 }
+
+// SiteByName 按名称查。
 
 func (s *Store) SiteByName(name string) (*Site, error) {
 	var x Site
@@ -219,9 +205,6 @@ var DefaultSites = []struct {
 	{"无尽资源", "https://api.wujinapi.me/api.php/provide/vod/"},
 	{"电影天堂", "https://caiji.dyttzyapi.com/api.php/provide/vod/"},
 }
-
-// Migrate 执行表结构增量升级。
-func (s *Store) Migrate() error { return s.migrateSites() }
 
 // SeedSites 首次启动写入默认站点（仅当表为空）。
 func (s *Store) SeedSites() error {

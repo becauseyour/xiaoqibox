@@ -17,6 +17,7 @@ import (
 
 	"github.com/becauseyour/xiaoqibox/internal/auth"
 	"github.com/becauseyour/xiaoqibox/internal/config"
+	"github.com/becauseyour/xiaoqibox/internal/epg"
 	"github.com/becauseyour/xiaoqibox/internal/live"
 	"github.com/becauseyour/xiaoqibox/internal/spider"
 	"github.com/becauseyour/xiaoqibox/internal/store"
@@ -31,6 +32,7 @@ type Server struct {
 	vods     *vod.Aggregator
 	live     *live.Manager
 	spiderRT *spider.Runtime
+	epgCli   *epg.Client
 	pages    map[string]*template.Template
 	fsys     fs.FS
 	static   http.Handler
@@ -65,6 +67,7 @@ func New(cfg *config.Config, st *store.Store, am *auth.Manager, lm *live.Manager
 		auth:     am,
 		vods:     vod.NewAggregator(),
 		live:     lm,
+		epgCli:   epg.New(),
 		fsys:     sub,
 		static:   http.StripPrefix("/static/", http.FileServer(http.FS(staticFS))),
 		pages:    map[string]*template.Template{},
@@ -174,6 +177,8 @@ func (s *Server) Handler() http.Handler {
 		{method: "GET", pattern: "/sub/", prefix: true, h: s.handleSubEntry},
 		// 单个直播源：/live/{id}.m3u
 		{method: "GET", pattern: "/live/", prefix: true, h: s.handleLiveSourceM3U},
+		// 节目单（XMLTV）：/epg/{id}.xml 与合并版 /epg/all.xml
+		{method: "GET", pattern: "/epg/", prefix: true, h: s.handleEPG},
 
 		// 用户端
 		{method: "GET", pattern: "/", h: s.handleHome, auth: true},
@@ -188,6 +193,8 @@ func (s *Server) Handler() http.Handler {
 		{method: "GET", pattern: "/api/resolve", h: s.handleResolve, auth: true},
 		{method: "GET", pattern: "/api/live/groups", h: s.handleLiveGroups, auth: true},
 		{method: "POST", pattern: "/me/password", h: s.handleChangePassword, auth: true},
+		{method: "POST", pattern: "/me/subs/save", h: s.handleMeSubSave, auth: true},
+		{method: "POST", pattern: "/me/subs/delete", h: s.handleMeSubDelete, auth: true},
 
 		// 管理端
 		{method: "GET", pattern: "/admin", h: s.handleAdminDashboard, auth: true, admin: true},
@@ -222,6 +229,8 @@ func (s *Server) Handler() http.Handler {
 		{method: "POST", pattern: "/admin/live/toggle", h: s.handleAdminLiveToggle, auth: true, admin: true},
 		{method: "POST", pattern: "/admin/live/delete", h: s.handleAdminLiveDelete, auth: true, admin: true},
 		{method: "POST", pattern: "/admin/live/sync", h: s.handleAdminLiveSync, auth: true, admin: true},
+		{method: "POST", pattern: "/admin/live/epg", h: s.handleAdminLiveEPG, auth: true, admin: true},
+		{method: "GET", pattern: "/admin/live/epg-test", h: s.handleAdminEPGTest, auth: true, admin: true},
 		{method: "GET", pattern: "/admin/logs", h: s.handleAdminLogs, auth: true, admin: true},
 		{method: "GET", pattern: "/admin/settings", h: s.handleAdminSettings, auth: true, admin: true},
 		{method: "POST", pattern: "/admin/settings/save", h: s.handleAdminSettingsSave, auth: true, admin: true},

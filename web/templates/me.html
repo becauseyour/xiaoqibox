@@ -25,23 +25,112 @@
     <label>影视接口（TVBox / OK影视 配置）</label>
     <input readonly value="{{.Base}}/tvbox/config.json?token={{.PlaylistToken}}" onclick="this.select()">
   </div>
+</section>
 
-  {{if .Subs}}
-  <h3 class="mt-lg">管理员配置好的方案</h3>
-  <p class="muted small">这些方案只包含选定的影视源和直播源，按需取用。</p>
+<section class="panel">
+  <h2>我的订阅方案</h2>
+  <p class="muted small">
+    「全局」方案由管理员维护，所有人可复制；「我的」方案只有你自己能用，可以只挑几个源，还能给源改名。
+  </p>
   <table class="tbl">
-    <thead><tr><th>方案</th><th>TVBox / OK影视 地址</th><th>只要直播</th></tr></thead>
+    <thead><tr><th>方案</th><th>来源</th><th>TVBox / OK影视 地址</th><th>只要直播</th><th class="right">操作</th></tr></thead>
     <tbody>
-    {{range .Subs}}
+    {{range .MySubs}}
       <tr>
-        <td class="nowrap"><b>{{.Name}}</b></td>
-        <td class="mono ellipsis" title="{{.TVBoxURL}}">{{.TVBoxURL}}</td>
-        <td class="mono ellipsis small" title="{{.M3UURL}}">{{.M3UURL}}</td>
+        <td class="nowrap"><b>{{.Name}}</b><div class="mono muted tiny">/sub/{{.Slug}}</div></td>
+        <td class="nowrap small">{{if .Owner}}我的{{else}}全局{{end}}</td>
+        <td class="mono ellipsis" style="max-width:280px" title="{{.TVBoxURL}}">{{.TVBoxURL}}</td>
+        <td class="mono ellipsis small" style="max-width:200px" title="{{.M3UURL}}">{{.M3UURL}}</td>
+        <td class="right nowrap" style="width:220px">
+          <button class="btn tiny" data-copy="{{.TVBoxURL}}">复制</button>
+          <button class="btn tiny" data-copy="{{.M3UURL}}" title="{{.M3UURL}}">复制 M3U</button>
+          {{if .Owner}}
+          <a class="btn tiny" href="/me?sub={{.ID}}">编辑</a>
+          <form method="post" action="/me/subs/delete" class="inline"
+                onsubmit="return confirm('删除方案 {{.Name}}？')">
+            <input type="hidden" name="id" value="{{.ID}}">
+            <button class="btn tiny danger" type="submit">删除</button>
+          </form>
+          {{end}}
+        </td>
       </tr>
+    {{else}}
+      <tr><td colspan="5" class="muted">还没有方案。上面的默认地址已经能用，建方案只是为了挑源。</td></tr>
     {{end}}
     </tbody>
   </table>
-  {{end}}
+
+  <h3 class="mt-lg form-sep">{{if .EditSub}}编辑方案：{{.EditSub.Name}}{{else}}新建我的方案{{end}}</h3>
+  <form method="post" action="/me/subs/save" class="sub-form">
+    <input type="hidden" name="id" value="{{if .EditSub}}{{.EditSub.ID}}{{else}}0{{end}}">
+    <div class="sub-meta">
+      <label><span>方案名称</span>
+        <input type="text" name="name" required placeholder="如：客厅电视"
+               value="{{if .EditSub}}{{.EditSub.Name}}{{end}}">
+      </label>
+      <label><span>地址标识（可留空，自动生成）</span>
+        <input type="text" name="slug" placeholder="如 living-room"
+               value="{{if .EditSub}}{{.EditSub.Slug}}{{end}}">
+      </label>
+    </div>
+
+    <div class="sub-cols">
+      <div class="pick-box">
+        <div class="pick-head">
+          <b>影视源</b>
+          <span class="muted small">不勾 = 全部 · 右侧可改名</span>
+        </div>
+        <div class="pick-list">
+          {{range .SitePicks}}
+            <div class="pick-item">
+              <label class="pick-main">
+                <input type="checkbox" name="sites" value="{{.Name}}"
+                  {{if has $.EditSites .Name}}checked{{end}}>
+                <span class="pick-name">{{.Name}}</span>
+                <span class="pick-tag">
+                  {{if eq .Kind "spider"}}爬虫{{else if eq .Kind "tvbox"}}解析{{else}}采集{{end}}
+                </span>
+                {{if not .Enabled}}<span class="pick-off">已停用</span>{{end}}
+              </label>
+              <input class="alias-inp" type="text" name="sa:{{.Name}}" value="{{.Alias}}"
+                     placeholder="改名" title="只改客户端里显示的名字，接口仍用原名">
+            </div>
+          {{else}}
+            <p class="muted small">管理员还没配置资源站。</p>
+          {{end}}
+        </div>
+      </div>
+
+      <div class="pick-box">
+        <div class="pick-head">
+          <b>直播源</b>
+          <span class="muted small">不勾 = 全部 · 右侧可改名</span>
+        </div>
+        <div class="pick-list">
+          {{range .LivePicks}}
+            <div class="pick-item">
+              <label class="pick-main">
+                <input type="checkbox" name="lives" value="{{.ID}}"
+                  {{if hasID $.EditLives .ID}}checked{{end}}>
+                <span class="pick-name">{{.Name}}</span>
+                {{if .Builtin}}<span class="pick-tag">内置</span>{{end}}
+                {{if not .Enabled}}<span class="pick-off">已停用</span>{{end}}
+              </label>
+              <input class="alias-inp" type="text" name="la:{{.ID}}" value="{{.Alias}}"
+                     placeholder="改名" title="只改客户端里显示的名字">
+            </div>
+          {{else}}
+            <p class="muted small">管理员还没配置直播源。</p>
+          {{end}}
+        </div>
+      </div>
+    </div>
+
+    <div class="sub-actions">
+      <button class="btn primary" type="submit">{{if .EditSub}}保存修改{{else}}创建方案{{end}}</button>
+      {{if .EditSub}}<a class="btn" href="/me">取消</a>{{end}}
+    </div>
+  </form>
 </section>
 
 <section class="panel">

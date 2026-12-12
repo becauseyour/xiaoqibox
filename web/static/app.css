@@ -44,6 +44,11 @@ h3 { font-size: 15px; }
 .nowrap { white-space: nowrap; }
 .right { text-align: right; }
 .mt { margin-top: 14px; }
+.mt-lg { margin-top: 26px; }
+.form-sep {
+  margin-top: 26px; padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
 .hide { display: none !important; }
 .ellipsis { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -734,10 +739,21 @@ h3 { font-size: 15px; }
 .pick-list { padding: 8px; max-height: 320px; overflow: auto; }
 .pick-item {
   display: flex; align-items: center; gap: 8px;
-  padding: 7px 8px; border-radius: 7px;
-  font-size: 13px; cursor: pointer;
+  padding: 5px 8px; border-radius: 7px;
+  font-size: 13px;
 }
 .pick-item:hover { background: rgba(255,255,255,.04); }
+.pick-main {
+  display: flex; align-items: center; gap: 8px;
+  flex: 1; min-width: 0; cursor: pointer;
+}
+.alias-inp {
+  width: 92px; height: 26px; padding: 0 8px; flex: 0 0 auto;
+  border-radius: 6px; border: 1px solid var(--line); background: var(--bg-2);
+  color: var(--text); font-size: 12px;
+}
+.alias-inp::placeholder { color: var(--muted); opacity: .65; }
+.alias-inp:focus { outline: none; border-color: var(--accent, #6af); }
 .pick-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pick-tag {
   font-size: 11px; padding: 1px 6px; border-radius: 5px;
@@ -757,3 +773,20 @@ h3 { font-size: 15px; }
 .check-out:empty { display: none; }
 .check-out { margin-top: 10px; }
 .check-out .test-res { display: block; line-height: 1.8; max-width: 720px; }
+
+/* 直播源 EPG 编辑 */
+.epg-cell { max-width: 190px; }
+.epg-cell summary {
+  cursor: pointer; list-style: none; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.epg-cell summary::-webkit-details-marker { display: none; }
+.epg-form { display: flex; gap: 6px; margin-top: 6px; align-items: center; }
+.epg-form input[type=url] {
+  flex: 1; min-width: 0; height: 26px; padding: 0 8px;
+  border-radius: 6px; border: 1px solid var(--line);
+  background: var(--bg-2); color: var(--text); font-size: 11.5px;
+}
+.epg-out:empty { display: none; }
+.epg-out { margin-top: 6px; }
+.epg-out .test-res { margin: 0; padding: 8px; font-size: 11.5px; }

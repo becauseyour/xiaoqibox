@@ -123,7 +123,7 @@ func (c *Client) get(ctx context.Context, api string, params url.Values) (*rawRe
 	if !strings.HasSuffix(u, "/") && !strings.Contains(u, "?") {
 		u += "/"
 	}
-	if params != nil && len(params) > 0 {
+	if len(params) > 0 {
 		sep := "?"
 		if strings.Contains(u, "?") {
 			sep = "&"

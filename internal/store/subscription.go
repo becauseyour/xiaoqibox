@@ -2,19 +2,25 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 )
 
 // Subscription 订阅方案：把一个或多个影视源、直播源打包成一条订阅地址，
 // 客户端（TVBox / 影视仓 / OK影视 / 猫影视）填这一个地址即可。
+//
+// OwnerID 为 0 表示全局方案（管理员建、所有人可见）；非 0 表示某个用户的自建方案，
+// 只有本人（和管理员）能取用。
 type Subscription struct {
 	ID        int64
 	Name      string
 	Slug      string // 地址里的短标识，如 movie → /sub/movie.json
 	Sites     string // 影视源名称，逗号分隔；空 = 全部启用的影视源
 	LiveIDs   string // 直播源 ID，逗号分隔；空 = 全部启用的直播源
+	Aliases   string // JSON：{"sites":{"原名":"别名"},"lives":{"12":"别名"}}
 	Enabled   bool
+	OwnerID   int64
 	CreatedAt int64
 
 	// 非数据库字段，列表页展示用
@@ -22,70 +28,83 @@ type Subscription struct {
 	LiveCount int
 }
 
-// Subscriptions 建表语句在 schema 里，这里只做 CRUD。
+// SubAliases 方案内的改名表：影视源按原名、直播源按 ID。
+type SubAliases struct {
+	Sites map[string]string `json:"sites,omitempty"`
+	Lives map[string]string `json:"lives,omitempty"`
+}
 
-// ListSubscriptions 列出全部方案。
+const subCols = `id,name,slug,sites,live_ids,aliases,enabled,owner_id,created_at`
+
+func scanSub(sc interface {
+	Scan(dest ...any) error
+}) (*Subscription, error) {
+	var x Subscription
+	var en int
+	if err := sc.Scan(&x.ID, &x.Name, &x.Slug, &x.Sites, &x.LiveIDs, &x.Aliases,
+		&en, &x.OwnerID, &x.CreatedAt); err != nil {
+		return nil, err
+	}
+	x.Enabled = en == 1
+	x.SiteCount = countList(x.Sites)
+	x.LiveCount = countList(x.LiveIDs)
+	return &x, nil
+}
+
+// ListSubscriptions 列出全部方案（管理端用）。
 func (s *Store) ListSubscriptions() ([]Subscription, error) {
-	rows, err := s.db.Query(
-		`SELECT id,name,slug,sites,live_ids,enabled,created_at
-		 FROM subscriptions ORDER BY id ASC`)
+	rows, err := s.db.Query(`SELECT ` + subCols + ` FROM subscriptions ORDER BY owner_id ASC, id ASC`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []Subscription{}
 	for rows.Next() {
-		var x Subscription
-		var en int
-		if err := rows.Scan(&x.ID, &x.Name, &x.Slug, &x.Sites, &x.LiveIDs, &en, &x.CreatedAt); err != nil {
+		x, err := scanSub(rows)
+		if err != nil {
 			return nil, err
 		}
-		x.Enabled = en == 1
-		x.SiteCount = countList(x.Sites)
-		x.LiveCount = countList(x.LiveIDs)
-		out = append(out, x)
+		out = append(out, *x)
+	}
+	return out, rows.Err()
+}
+
+// ListSubscriptionsForUser 用户可见的方案：全局方案 + 自己建的。
+func (s *Store) ListSubscriptionsForUser(uid int64) ([]Subscription, error) {
+	rows, err := s.db.Query(
+		`SELECT `+subCols+` FROM subscriptions
+		 WHERE owner_id=0 OR owner_id=? ORDER BY owner_id ASC, id ASC`, uid)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Subscription{}
+	for rows.Next() {
+		x, err := scanSub(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *x)
 	}
 	return out, rows.Err()
 }
 
 // SubscriptionBySlug 按短标识查。
 func (s *Store) SubscriptionBySlug(slug string) (*Subscription, error) {
-	var x Subscription
-	var en int
-	err := s.db.QueryRow(
-		`SELECT id,name,slug,sites,live_ids,enabled,created_at
-		 FROM subscriptions WHERE slug=?`, slug).
-		Scan(&x.ID, &x.Name, &x.Slug, &x.Sites, &x.LiveIDs, &en, &x.CreatedAt)
+	x, err := scanSub(s.db.QueryRow(`SELECT `+subCols+` FROM subscriptions WHERE slug=?`, slug))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
-	if err != nil {
-		return nil, err
-	}
-	x.Enabled = en == 1
-	x.SiteCount = countList(x.Sites)
-	x.LiveCount = countList(x.LiveIDs)
-	return &x, nil
+	return x, err
 }
 
 // SubscriptionByID 按 ID 查。
 func (s *Store) SubscriptionByID(id int64) (*Subscription, error) {
-	var x Subscription
-	var en int
-	err := s.db.QueryRow(
-		`SELECT id,name,slug,sites,live_ids,enabled,created_at
-		 FROM subscriptions WHERE id=?`, id).
-		Scan(&x.ID, &x.Name, &x.Slug, &x.Sites, &x.LiveIDs, &en, &x.CreatedAt)
+	x, err := scanSub(s.db.QueryRow(`SELECT `+subCols+` FROM subscriptions WHERE id=?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
-	if err != nil {
-		return nil, err
-	}
-	x.Enabled = en == 1
-	x.SiteCount = countList(x.Sites)
-	x.LiveCount = countList(x.LiveIDs)
-	return &x, nil
+	return x, err
 }
 
 // SaveSubscription 新增或更新方案（ID 为 0 时新增）。
@@ -125,22 +144,36 @@ func (s *Store) SaveSubscription(x *Subscription) error {
 
 	sites := CleanList(x.Sites)
 	lives := CleanList(x.LiveIDs)
+	aliases := normalizeAliases(x.Aliases)
 	if x.ID > 0 {
 		_, err := s.db.Exec(
-			`UPDATE subscriptions SET name=?, slug=?, sites=?, live_ids=?, enabled=? WHERE id=?`,
-			strings.TrimSpace(x.Name), slug, sites, lives, en, x.ID)
+			`UPDATE subscriptions SET name=?, slug=?, sites=?, live_ids=?, aliases=?, enabled=? WHERE id=?`,
+			strings.TrimSpace(x.Name), slug, sites, lives, aliases, en, x.ID)
 		return err
 	}
 	_, err := s.db.Exec(
-		`INSERT INTO subscriptions(name,slug,sites,live_ids,enabled,created_at)
-		 VALUES(?,?,?,?,?,?)`,
-		strings.TrimSpace(x.Name), slug, sites, lives, en, now())
+		`INSERT INTO subscriptions(name,slug,sites,live_ids,aliases,enabled,owner_id,created_at)
+		 VALUES(?,?,?,?,?,?,?,?)`,
+		strings.TrimSpace(x.Name), slug, sites, lives, aliases, en, x.OwnerID, now())
 	return err
+}
+
+// CountSubscriptionsOwned 统计某个用户自建了多少方案（限流用）。
+func (s *Store) CountSubscriptionsOwned(uid int64) int {
+	var n int
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM subscriptions WHERE owner_id=?`, uid).Scan(&n)
+	return n
 }
 
 // DeleteSubscription 删除方案。
 func (s *Store) DeleteSubscription(id int64) error {
 	_, err := s.db.Exec(`DELETE FROM subscriptions WHERE id=?`, id)
+	return err
+}
+
+// DeleteSubscriptionOwned 只允许本人删除自己的方案。
+func (s *Store) DeleteSubscriptionOwned(id, uid int64) error {
+	_, err := s.db.Exec(`DELETE FROM subscriptions WHERE id=? AND owner_id=?`, id, uid)
 	return err
 }
 
@@ -165,6 +198,111 @@ func (x *Subscription) LiveSourceIDs() []int64 {
 		}
 	}
 	return out
+}
+
+// AliasMap 解析改名表（坏数据当作空表，不影响订阅）。
+func (x *Subscription) AliasMap() SubAliases {
+	var a SubAliases
+	if x == nil || strings.TrimSpace(x.Aliases) == "" {
+		return a
+	}
+	if err := json.Unmarshal([]byte(x.Aliases), &a); err != nil {
+		return SubAliases{}
+	}
+	return a
+}
+
+// SiteAlias 取影视源的别名，没有则空串。
+func (x *Subscription) SiteAlias(name string) string {
+	if x == nil {
+		return ""
+	}
+	return strings.TrimSpace(x.AliasMap().Sites[name])
+}
+
+// LiveAlias 取直播源的别名，没有则空串。
+func (x *Subscription) LiveAlias(id int64) string {
+	if x == nil {
+		return ""
+	}
+	return strings.TrimSpace(x.AliasMap().Lives[itoaInt64(id)])
+}
+
+// BuildAliases 从 map 生成 JSON，空表返回空串（保持库内干净）。
+func BuildAliases(sites, lives map[string]string) string {
+	a := SubAliases{}
+	if len(sites) > 0 {
+		a.Sites = map[string]string{}
+		for k, v := range sites {
+			if v = cleanAlias(v); v != "" {
+				a.Sites[k] = v
+			}
+		}
+	}
+	if len(lives) > 0 {
+		a.Lives = map[string]string{}
+		for k, v := range lives {
+			if v = cleanAlias(v); v != "" {
+				a.Lives[k] = v
+			}
+		}
+	}
+	if len(a.Sites) == 0 && len(a.Lives) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(a)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+// normalizeAliases 校验库里的 JSON；坏数据直接清空，避免每次解析都失败。
+func normalizeAliases(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	var a SubAliases
+	if err := json.Unmarshal([]byte(s), &a); err != nil {
+		return ""
+	}
+	return BuildAliases(a.Sites, a.Lives)
+}
+
+// cleanAlias 去掉控制字符并限制长度，防止别名把客户端配置撑坏。
+func cleanAlias(s string) string {
+	s = strings.TrimSpace(s)
+	var b strings.Builder
+	for _, r := range s {
+		if r == '\n' || r == '\r' || r == '\t' {
+			b.WriteByte(' ')
+			continue
+		}
+		if r < 32 {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	out := strings.TrimSpace(b.String())
+	if len([]rune(out)) > 40 {
+		out = string([]rune(out)[:40])
+	}
+	return out
+}
+
+func itoaInt64(n int64) string {
+	if n == 0 {
+		return "0"
+	}
+	var buf [20]byte
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(buf[i:])
 }
 
 // countList 统计逗号分隔项数量（空串算 0，用于展示"全部"）。

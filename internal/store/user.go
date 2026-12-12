@@ -126,6 +126,8 @@ func (s *Store) DeleteUser(id int64) error {
 	for _, q := range []string{
 		`DELETE FROM history WHERE user_id=?`,
 		`DELETE FROM favorites WHERE user_id=?`,
+		// 注册时若留下个人订阅方案，一并清掉，否则地址会变成没人能用的孤儿
+		`DELETE FROM subscriptions WHERE owner_id=?`,
 		`DELETE FROM users WHERE id=?`,
 	} {
 		if _, err := tx.Exec(q, id); err != nil {

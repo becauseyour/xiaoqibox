@@ -45,13 +45,15 @@ func (c *ttlCache) set(k, v string, d time.Duration) {
 
 // handlePlaylist 输出 M3U 播放列表，供 OK影视/TiviMate 等订阅。
 func (s *Server) handlePlaylist(c *Ctx) {
-	if !s.authorizePlaylist(c) {
+	u := s.subUser(c)
+	if u == nil {
 		c.W.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		c.W.WriteHeader(http.StatusUnauthorized)
 		c.W.Write([]byte("unauthorized: 缺少或无效的 token\n"))
 		return
 	}
 	body := s.live.Playlist()
+	body = s.withEPG(body, s.playlistToken(u.ID), nil)
 	c.W.Header().Set("Content-Type", "audio/x-mpegurl; charset=utf-8")
 	c.W.Header().Set("Content-Disposition", `inline; filename="xiaoqi.m3u"`)
 	c.W.Header().Set("Cache-Control", "no-cache")

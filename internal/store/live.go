@@ -7,6 +7,7 @@ type LiveSource struct {
 	ID        int64
 	Name      string
 	URL       string
+	EPG       string // XMLTV 节目单地址，可留空
 	Enabled   bool
 	Builtin   bool
 	Sort      int
@@ -36,8 +37,8 @@ func (s *Store) SeedLiveSources() error {
 			nm = "内置源-" + string(rune('0'+i))
 		}
 		if _, err := s.db.Exec(
-			`INSERT OR IGNORE INTO live_sources(name,url,enabled,builtin,sort,created_at)
-			 VALUES(?,?,1,1,?,?)`, nm, u, i, now()); err != nil {
+			`INSERT OR IGNORE INTO live_sources(name,url,epg,enabled,builtin,sort,created_at)
+			 VALUES(?,?,?,1,1,?,?)`, nm, u, "", i, now()); err != nil {
 			return err
 		}
 	}
@@ -46,7 +47,7 @@ func (s *Store) SeedLiveSources() error {
 
 // ListLiveSources 列出直播源。
 func (s *Store) ListLiveSources(enabledOnly bool) ([]LiveSource, error) {
-	q := `SELECT id,name,url,enabled,builtin,sort,created_at FROM live_sources`
+	q := `SELECT id,name,url,epg,enabled,builtin,sort,created_at FROM live_sources`
 	if enabledOnly {
 		q += ` WHERE enabled=1`
 	}
@@ -60,7 +61,7 @@ func (s *Store) ListLiveSources(enabledOnly bool) ([]LiveSource, error) {
 	for rows.Next() {
 		var x LiveSource
 		var en, bi int
-		if err := rows.Scan(&x.ID, &x.Name, &x.URL, &en, &bi, &x.Sort, &x.CreatedAt); err != nil {
+		if err := rows.Scan(&x.ID, &x.Name, &x.URL, &x.EPG, &en, &bi, &x.Sort, &x.CreatedAt); err != nil {
 			return nil, err
 		}
 		x.Enabled, x.Builtin = en == 1, bi == 1
@@ -69,8 +70,22 @@ func (s *Store) ListLiveSources(enabledOnly bool) ([]LiveSource, error) {
 	return out, rows.Err()
 }
 
+// LiveSourceByID 按 ID 查。
+func (s *Store) LiveSourceByID(id int64) (*LiveSource, error) {
+	var x LiveSource
+	var en, bi int
+	err := s.db.QueryRow(
+		`SELECT id,name,url,epg,enabled,builtin,sort,created_at FROM live_sources WHERE id=?`, id).
+		Scan(&x.ID, &x.Name, &x.URL, &x.EPG, &en, &bi, &x.Sort, &x.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	x.Enabled, x.Builtin = en == 1, bi == 1
+	return &x, nil
+}
+
 // AddLiveSource 新增自定义源。
-func (s *Store) AddLiveSource(name, url string, enabled bool) error {
+func (s *Store) AddLiveSource(name, url, epg string, enabled bool) error {
 	en := 0
 	if enabled {
 		en = 1
@@ -78,8 +93,14 @@ func (s *Store) AddLiveSource(name, url string, enabled bool) error {
 	var sort int
 	_ = s.db.QueryRow(`SELECT COALESCE(MAX(sort),0)+1 FROM live_sources`).Scan(&sort)
 	_, err := s.db.Exec(
-		`INSERT INTO live_sources(name,url,enabled,builtin,sort,created_at) VALUES(?,?,?,0,?,?)`,
-		strings.TrimSpace(name), strings.TrimSpace(url), en, sort, now())
+		`INSERT INTO live_sources(name,url,epg,enabled,builtin,sort,created_at) VALUES(?,?,?,?,0,?,?)`,
+		strings.TrimSpace(name), strings.TrimSpace(url), strings.TrimSpace(epg), en, sort, now())
+	return err
+}
+
+// SetLiveSourceEPG 设置某个源的节目单地址（空串表示取消）。
+func (s *Store) SetLiveSourceEPG(id int64, epg string) error {
+	_, err := s.db.Exec(`UPDATE live_sources SET epg=? WHERE id=?`, strings.TrimSpace(epg), id)
 	return err
 }
 

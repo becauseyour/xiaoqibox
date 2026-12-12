@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS live_sources (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   name       TEXT    NOT NULL UNIQUE,
   url        TEXT    NOT NULL,
+  epg        TEXT    NOT NULL DEFAULT '',
   enabled    INTEGER NOT NULL DEFAULT 1,
   builtin    INTEGER NOT NULL DEFAULT 0,
   sort       INTEGER NOT NULL DEFAULT 0,
@@ -94,7 +95,9 @@ CREATE TABLE IF NOT EXISTS subscriptions (
   slug       TEXT    NOT NULL UNIQUE,
   sites      TEXT    NOT NULL DEFAULT '',
   live_ids   TEXT    NOT NULL DEFAULT '',
+  aliases    TEXT    NOT NULL DEFAULT '',
   enabled    INTEGER NOT NULL DEFAULT 1,
+  owner_id   INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
 

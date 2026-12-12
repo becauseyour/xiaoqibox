@@ -429,8 +429,14 @@ func (s *Server) handleAdminLive(c *Ctx) {
 
 	// 每个源单独一条订阅地址，客户端里可以只订这一个源
 	urls := make(map[int64]string, len(list))
+	epgHosts := make(map[int64]string, len(list))
+	anyEPG := false
 	for _, x := range list {
 		urls[x.ID] = fmt.Sprintf("%s/live/%d.m3u?token=%s", base, x.ID, tok)
+		if h := epgHost(x.EPG); h != "" {
+			epgHosts[x.ID] = h
+			anyEPG = true
+		}
 	}
 	data := map[string]any{
 		"Sources":  list,
@@ -438,6 +444,9 @@ func (s *Server) handleAdminLive(c *Ctx) {
 		"Stats":    s.live.Stats(),
 		"Base":     base,
 		"LiveURLs": urls,
+		"EPGHosts": epgHosts,
+		"HasEPG":   anyEPG,
+		"AllEPG":   base + "/epg/all.xml?token=" + tok,
 		"AllM3U":   base + "/playlist.m3u?token=" + tok,
 		"AllTVBox": base + "/tvbox/config.json?token=" + tok,
 		"Notice":   "",
@@ -447,6 +456,14 @@ func (s *Server) handleAdminLive(c *Ctx) {
 		data["Notice"] = "已添加，稍后自动同步（也可点「立即重新拉取」）"
 	case "syncing":
 		data["Notice"] = "已开始后台同步，一分钟后刷新本页查看"
+	case "epg":
+		data["Notice"] = "节目单地址已保存"
+	}
+	switch c.Query("err") {
+	case "exists":
+		data["Notice"] = "同名直播源已存在"
+	case "empty":
+		data["Notice"] = "名称和地址都不能为空"
 	}
 	s.render(c, "admin_live", data)
 }
@@ -454,11 +471,12 @@ func (s *Server) handleAdminLive(c *Ctx) {
 func (s *Server) handleAdminLiveAdd(c *Ctx) {
 	name := c.Form("name")
 	u := c.Form("url")
+	epg := c.Form("epg")
 	if name == "" || u == "" {
 		http.Redirect(c.W, c.R, "/admin/live?err=empty", http.StatusFound)
 		return
 	}
-	if err := s.st.AddLiveSource(name, u, true); err != nil {
+	if err := s.st.AddLiveSource(name, u, epg, true); err != nil {
 		http.Redirect(c.W, c.R, "/admin/live?err=exists", http.StatusFound)
 		return
 	}

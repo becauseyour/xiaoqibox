@@ -241,6 +241,7 @@ func (s *Server) Handler() http.Handler {
 		{method: "POST", pattern: "/admin/live/delete", h: s.handleAdminLiveDelete, auth: true, admin: true},
 		{method: "POST", pattern: "/admin/live/sync", h: s.handleAdminLiveSync, auth: true, admin: true},
 		{method: "POST", pattern: "/admin/live/epg", h: s.handleAdminLiveEPG, auth: true, admin: true},
+		{method: "POST", pattern: "/admin/live/interval", h: s.handleAdminLiveInterval, auth: true, admin: true},
 		{method: "GET", pattern: "/admin/live/epg-test", h: s.handleAdminEPGTest, auth: true, admin: true},
 		{method: "GET", pattern: "/admin/logs", h: s.handleAdminLogs, auth: true, admin: true},
 		{method: "GET", pattern: "/admin/settings", h: s.handleAdminSettings, auth: true, admin: true},

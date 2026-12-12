@@ -45,6 +45,7 @@ func (s *Store) Migrate() error {
 	}
 	if err := s.addColumns("live_sources", []struct{ name, def string }{
 		{"epg", "TEXT NOT NULL DEFAULT ''"},
+		{"interval_minutes", "INTEGER NOT NULL DEFAULT 0"},
 	}); err != nil {
 		return err
 	}

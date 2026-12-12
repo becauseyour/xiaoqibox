@@ -38,19 +38,21 @@ type Manager struct {
 	speedtest bool
 	keep      int
 
-	mu       sync.RWMutex
-	channels []Channel
-	bySource map[string][]Channel // 按直播源分组（订阅方案按源输出用）
-	groups   []Group
-	stats    Stats
-	playlist string
-	syncing  bool
+	mu        sync.RWMutex
+	channels  []Channel
+	bySource  map[string][]Channel // 按直播源分组（订阅方案按源输出用）
+	fetchedAt map[string]int64     // 每个源上次成功拉取的 Unix 秒
+	groups    []Group
+	stats     Stats
+	playlist  string
+	syncing   bool
 }
 
 type cacheFile struct {
-	SavedAt  time.Time            `json:"saved_at"`
-	Channels []Channel            `json:"channels"`
-	BySource map[string][]Channel `json:"by_source,omitempty"`
+	SavedAt   time.Time            `json:"saved_at"`
+	Channels  []Channel            `json:"channels"`
+	BySource  map[string][]Channel `json:"by_source,omitempty"`
+	FetchedAt map[string]int64     `json:"fetched_at,omitempty"`
 }
 
 // NewManager 创建管理器。
@@ -67,6 +69,7 @@ func NewManager(st *store.Store, dataDir string, interval time.Duration, speedte
 		interval:  interval,
 		speedtest: speedtest,
 		keep:      keep,
+		fetchedAt: map[string]int64{},
 		stats:     Stats{SpeedTest: speedtest, KeepPerCh: keep},
 	}
 }
@@ -91,8 +94,12 @@ func (m *Manager) loadCache() []Channel {
 	if len(cf.BySource) == 0 && len(cf.Channels) > 0 {
 		cf.BySource = groupBySource(cf.Channels)
 	}
+	if cf.FetchedAt == nil {
+		cf.FetchedAt = map[string]int64{}
+	}
 	m.mu.Lock()
 	m.bySource = cf.BySource
+	m.fetchedAt = cf.FetchedAt
 	m.mu.Unlock()
 	return cf.Channels
 }
@@ -101,10 +108,17 @@ func (m *Manager) saveCache(chs []Channel) {
 	if err := os.MkdirAll(m.dataDir, 0o755); err != nil {
 		return
 	}
+	m.mu.RLock()
+	fetched := make(map[string]int64, len(m.fetchedAt))
+	for k, v := range m.fetchedAt {
+		fetched[k] = v
+	}
+	m.mu.RUnlock()
 	b, err := json.MarshalIndent(cacheFile{
-		SavedAt:  time.Now(),
-		Channels: chs,
-		BySource: groupBySource(chs),
+		SavedAt:   time.Now(),
+		Channels:  chs,
+		BySource:  groupBySource(chs),
+		FetchedAt: fetched,
 	}, "", "  ")
 	if err != nil {
 		return
@@ -116,27 +130,65 @@ func (m *Manager) saveCache(chs []Channel) {
 	_ = os.Rename(tmp, m.cachePath())
 }
 
-// sources 取出启用的源，保持入库顺序。
-func (m *Manager) sources() (map[string]string, []string) {
-	list, err := m.st.ListLiveSources(true)
-	if err != nil {
-		return nil, nil
-	}
-	mp := make(map[string]string, len(list))
-	order := make([]string, 0, len(list))
-	for _, s := range list {
-		mp[s.Name] = s.URL
-		order = append(order, s.Name)
-	}
-	return mp, order
+// srcInfo 一个启用源及其有效更新间隔。
+type srcInfo struct {
+	Name     string
+	URL      string
+	Interval time.Duration // 有效间隔：源单独设置优先，否则全局
 }
 
-// Sync 执行一次完整同步（拉源 -> 分组 -> 发布），不阻塞测速。
+// sourceInfos 取出启用的源（保持入库顺序）及各自有效更新间隔。
+func (m *Manager) sourceInfos() []srcInfo {
+	list, err := m.st.ListLiveSources(true)
+	if err != nil {
+		return nil
+	}
+	out := make([]srcInfo, 0, len(list))
+	for _, s := range list {
+		iv := m.interval
+		if s.IntervalMin > 0 {
+			iv = time.Duration(s.IntervalMin) * time.Minute
+		}
+		if iv <= 0 {
+			iv = 24 * time.Hour
+		}
+		out = append(out, srcInfo{Name: s.Name, URL: s.URL, Interval: iv})
+	}
+	return out
+}
+
+// isDue 判断某个源是否到更新点。force=true 时一律到期（手动全量同步）。
+// 缓存里没有该源数据时也强制到期：覆盖新增源、停用后重新启用、
+// 以及上次拉取失败但时间曾被记录的场景，避免长期拿不到数据。
+func (m *Manager) isDue(info srcInfo, now int64, force bool) bool {
+	if force {
+		return true
+	}
+	m.mu.RLock()
+	last := m.fetchedAt[info.Name]
+	hasData := len(m.bySource[info.Name]) > 0
+	m.mu.RUnlock()
+	return last == 0 || !hasData || now-last >= int64(info.Interval/time.Second)
+}
+
+// Sync 强制全量同步所有启用源（手动「立即重新拉取」与首次启动用）。
 func (m *Manager) Sync(ctx context.Context) error {
+	_, err := m.sync(ctx, true)
+	return err
+}
+
+// syncAuto 定时检查，只拉取已到更新点的源；返回是否有源实际刷新。
+func (m *Manager) syncAuto(ctx context.Context) (bool, error) {
+	return m.sync(ctx, false)
+}
+
+// sync 执行一次同步：force=true 拉全部源，否则只拉到期的源，
+// 未到期的源沿用上一次缓存。返回是否有源实际被拉取。
+func (m *Manager) sync(ctx context.Context, force bool) (bool, error) {
 	m.mu.Lock()
 	if m.syncing {
 		m.mu.Unlock()
-		return fmt.Errorf("同步正在进行中")
+		return false, fmt.Errorf("同步正在进行中")
 	}
 	m.syncing = true
 	m.mu.Unlock()
@@ -147,15 +199,34 @@ func (m *Manager) Sync(ctx context.Context) error {
 	}()
 
 	start := time.Now()
-	m.logf("开始同步直播源")
-
-	src, order := m.sources()
-	if len(order) == 0 {
+	infos := m.sourceInfos()
+	if len(infos) == 0 {
 		m.logf("没有启用的直播源，跳过")
-		return fmt.Errorf("没有启用的直播源")
+		return false, fmt.Errorf("没有启用的直播源")
 	}
 
-	channels, results := FetchAll(ctx, src, order)
+	// 分出本次到期的源
+	now := time.Now().Unix()
+	due := make([]srcInfo, 0, len(infos))
+	for _, s := range infos {
+		if m.isDue(s, now, force) {
+			due = append(due, s)
+		}
+	}
+	if len(due) == 0 {
+		m.logf("检查 %d 个源，均未到更新点，跳过", len(infos))
+		return false, nil
+	}
+
+	m.logf("开始同步直播源：%d/%d 个源到期", len(due), len(infos))
+	src := make(map[string]string, len(due))
+	order := make([]string, 0, len(due))
+	for _, s := range due {
+		src[s.Name] = s.URL
+		order = append(order, s.Name)
+	}
+
+	fresh, results := FetchAll(ctx, src, order)
 	okCount := 0
 	for _, r := range results {
 		if r.Err == nil {
@@ -170,34 +241,66 @@ func (m *Manager) Sync(ctx context.Context) error {
 		}
 	}
 
+	// 以缓存为底，成功拉取的源覆盖为新数据；失败的源保留旧数据
 	cached := m.loadCache()
-	mode := "在线更新"
+	m.mu.RLock()
+	cachedBySource := make(map[string][]Channel, len(m.bySource))
+	for k, v := range m.bySource {
+		cachedBySource[k] = append([]Channel(nil), v...)
+	}
+	m.mu.RUnlock()
 
-	// 全部源失败 -> 用缓存
-	if len(channels) == 0 {
-		if len(cached) > 0 {
-			m.logf("所有源均失败，降级使用缓存（%d 条）", len(cached))
-			channels = cached
-			mode = "缓存降级"
-		} else {
-			m.mu.Lock()
-			m.stats.LastError = "所有源均失败且无缓存"
-			m.stats.LastSync = time.Now()
-			m.mu.Unlock()
-			return fmt.Errorf("所有源均失败且无可用缓存")
-		}
-	} else if len(cached) > 0 && okCount < len(order) && len(channels) < len(cached)*6/10 {
-		// 部分源失败 + 数量骤减 -> 认为源异常，保留缓存，避免频道忽然变少
-		m.logf("仅 %d/%d 个源成功且数量骤减（%d -> %d），保留缓存",
-			okCount, len(order), len(cached), len(channels))
-		channels = cached
+	mode := "在线更新"
+	// 到期源全部失败且没有任何缓存 -> 真的没数据
+	if okCount == 0 && len(cached) == 0 {
+		m.mu.Lock()
+		m.stats.LastError = "所有到期源均失败且无缓存"
+		m.stats.LastSync = time.Now()
+		m.mu.Unlock()
+		return true, fmt.Errorf("所有到期源均失败且无可用缓存")
+	}
+
+	// 骤减比较只看「本次到期的源」在缓存里的数量，
+	// 不能拿局部拉取量跟全量缓存比，否则单源更新永远被误判为骤减。
+	cachedDue := 0
+	for _, s := range due {
+		cachedDue += len(cachedBySource[s.Name])
+	}
+	degraded := okCount == 0 || (cachedDue > 0 && len(fresh) < cachedDue*6/10)
+	if okCount == 0 {
+		m.logf("到期源全部失败，降级使用缓存（%d 条）", len(cached))
 		mode = "缓存降级"
-	} else {
-		m.saveCache(channels)
+	} else if degraded {
+		m.logf("到期源数量骤减（%d -> %d），保留缓存", cachedDue, len(fresh))
+		mode = "缓存降级"
+	}
+
+	bySource := cachedBySource
+	if !degraded {
+		for name, chs := range groupBySource(fresh) {
+			bySource[name] = chs
+		}
+	}
+	// 合并所有启用源的频道，顺序稳定
+	channels := make([]Channel, 0, 2048)
+	for _, s := range infos {
+		channels = append(channels, bySource[s.Name]...)
+	}
+
+	// 降级的源不更新时间，下个周期会再试
+	if !degraded {
+		m.mu.Lock()
+		for _, r := range results {
+			if r.Err == nil {
+				m.fetchedAt[r.Name] = now
+			}
+		}
+		m.mu.Unlock()
 	}
 
 	lines, uniq := CountChannels(channels)
 	m.publish(channels)
+	m.saveCache(channels)
 	groups := m.Groups()
 
 	m.mu.Lock()
@@ -213,7 +316,7 @@ func (m *Manager) Sync(ctx context.Context) error {
 
 	m.logf("发布完成：%d 条线路 / %d 个频道 / %d 个分组（%s，耗时 %.1fs）",
 		lines, uniq, len(groups), mode, time.Since(start).Seconds())
-	return nil
+	return true, nil
 }
 
 // groupBySource 按直播源名称分桶。
@@ -225,8 +328,26 @@ func groupBySource(channels []Channel) map[string][]Channel {
 	return out
 }
 
+// applyGroupStrategy 按启用源的「内置 / 自用」身份决定分组命名策略。
+func (m *Manager) applyGroupStrategy(channels []Channel) []Channel {
+	list, err := m.st.ListLiveSources(true)
+	if err != nil || len(list) == 0 {
+		return channels
+	}
+	custom, builtin := map[string]bool{}, map[string]bool{}
+	for _, s := range list {
+		if s.Builtin {
+			builtin[s.Name] = true
+		} else {
+			custom[s.Name] = true
+		}
+	}
+	return ApplyGroupStrategy(channels, custom, builtin)
+}
+
 // publish 生成分组与播放列表（内存 + 落盘）。
 func (m *Manager) publish(channels []Channel) {
+	channels = m.applyGroupStrategy(channels)
 	groups := BuildGroups(channels)
 	text := BuildM3U(groups)
 
@@ -305,12 +426,13 @@ func (m *Manager) Playlist() string {
 
 // SourceStat 单个源的当前状态（管理端展示用）。
 type SourceStat struct {
-	Name   string `json:"name"`
-	Lines  int    `json:"lines"`  // 该源当前贡献的线路数
-	Unique int    `json:"unique"` // 该源去重后的频道数
-	OK     bool   `json:"ok"`     // 上次同步是否成功
-	Err    string `json:"err"`    // 失败原因
-	Millis int64  `json:"ms"`     // 拉取耗时
+	Name      string `json:"name"`
+	Lines     int    `json:"lines"`      // 该源当前贡献的线路数
+	Unique    int    `json:"unique"`     // 该源去重后的频道数
+	OK        bool   `json:"ok"`         // 上次同步是否成功
+	Err       string `json:"err"`        // 失败原因
+	Millis    int64  `json:"ms"`         // 拉取耗时
+	LastFetch int64  `json:"last_fetch"` // 上次成功拉取的 Unix 秒
 }
 
 // SourceStats 汇总每个源当前的结果：成功与否、贡献多少频道。
@@ -320,11 +442,15 @@ func (m *Manager) SourceStats() []SourceStat {
 	m.mu.RLock()
 	bySrc := m.bySource
 	res := append([]SourceResult(nil), m.stats.SourceRes...)
+	fetched := make(map[string]int64, len(m.fetchedAt))
+	for k, v := range m.fetchedAt {
+		fetched[k] = v
+	}
 	m.mu.RUnlock()
 
 	out := make([]SourceStat, 0, len(list))
 	for _, src := range list {
-		st := SourceStat{Name: src.Name, OK: true}
+		st := SourceStat{Name: src.Name, OK: true, LastFetch: fetched[src.Name]}
 		if chs, ok := bySrc[src.Name]; ok {
 			st.Lines = len(chs)
 			seen := map[string]bool{}
@@ -389,7 +515,7 @@ func (m *Manager) GroupsOf(names []string) []Group {
 		merged = append(merged, m.bySource[n]...)
 	}
 	m.mu.RUnlock()
-	return BuildGroups(merged)
+	return BuildGroups(m.applyGroupStrategy(merged))
 }
 
 // Stats 返回状态快照。
@@ -494,7 +620,8 @@ func (m *Manager) Speedtest(ctx context.Context) {
 		len(channels), lines, uniq, m.keep)
 }
 
-// Run 启动同步循环：先立即同步一次，随后按间隔更新。
+// Run 启动同步循环：先立即同步一次，随后每分钟检查各源是否到更新点。
+// 各源的有效间隔独立判断（源单独设置优先，否则用全局 XQ_LIVE_INTERVAL_HOURS）。
 func (m *Manager) Run(ctx context.Context, onFirstDone func()) {
 	m.Restore()
 	go func() {
@@ -506,22 +633,33 @@ func (m *Manager) Run(ctx context.Context, onFirstDone func()) {
 		if onFirstDone != nil {
 			onFirstDone()
 		}
-		t := time.NewTicker(m.interval)
+		// 固定每分钟巡检一次，真正的更新频率由每个源的间隔决定
+		t := time.NewTicker(time.Minute)
 		defer t.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				m.logf("定时更新开始（间隔 %s）", m.interval)
-				if err := m.Sync(ctx); err != nil {
+				refreshed, err := m.syncAuto(ctx)
+				if err != nil {
 					m.logf("定时更新失败：%v", err)
 					continue
 				}
-				m.Speedtest(ctx)
+				if !refreshed {
+					continue
+				}
+				if m.speedtest {
+					m.Speedtest(ctx)
+				}
 			}
 		}
 	}()
+}
+
+// GlobalIntervalMin 返回全局默认更新间隔（分钟），供管理端展示。
+func (m *Manager) GlobalIntervalMin() int {
+	return int(m.interval / time.Minute)
 }
 
 // SetSpeedtestEnabled 运行时切换测速开关（管理端用）。

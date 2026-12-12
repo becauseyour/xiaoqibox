@@ -132,6 +132,7 @@ func parseExtM3U(text, sourceName string) []Channel {
 			}
 			if m := reAttrGroup.FindStringSubmatch(line); len(m) > 1 {
 				ch.Group = strings.TrimSpace(m[1])
+				ch.RawGroup = cleanRawGroup(m[1])
 			}
 			if ch.Name == "" {
 				if m := reCommaTail.FindStringSubmatch(line); len(m) > 1 {
@@ -183,10 +184,11 @@ func parseTXT(text, sourceName string) []Channel {
 			continue
 		}
 		out = append(out, Channel{
-			Name:   name,
-			Group:  Classify(name, group),
-			URL:    url,
-			Source: sourceName,
+			Name:     name,
+			Group:    Classify(name, group),
+			RawGroup: cleanRawGroup(group),
+			URL:      url,
+			Source:   sourceName,
 		})
 	}
 	return out

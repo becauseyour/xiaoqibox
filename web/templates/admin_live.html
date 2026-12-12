@@ -29,24 +29,25 @@
     <label><span>名称</span><input type="text" name="name" placeholder="如：自建源" required></label>
     <label class="grow"><span>M3U 地址</span><input type="url" name="url" placeholder="https://example.com/live.m3u" required></label>
     <label class="grow"><span>EPG 地址（可留空）</span><input type="url" name="epg" placeholder="https://example.com/epg.xml"></label>
+    <label style="width:132px"><span>更新间隔(分钟)</span><input type="number" name="interval" min="0" max="10080" value="0" placeholder="0=跟随全局"></label>
     <button class="btn primary" type="submit">添加</button>
   </form>
   <p class="muted small">
-    支持 M3U 与 TXT（<code>分组,#genre#</code> 格式），分组按源里的 <code>group-title</code> 自动归类。
-    EPG 是 XMLTV 节目单地址，填了之后客户端就能显示「正在播什么」，不填不影响看电视。
+    支持 M3U 与 TXT（<code>分组,#genre#</code> 格式）。EPG 是 XMLTV 节目单地址，填了客户端就能显示「正在播什么」。
+    更新间隔填 <b>0</b> 跟随全局（当前 {{.GlobalInterval}} 分钟），填数字则这个源单独按该间隔更新，到点才重新拉取。
   </p>
 </section>
 
 <section class="panel nopad">
 <table class="tbl">
-  <thead><tr><th>名称</th><th>地址</th><th>类型</th><th>当前贡献</th><th>节目单</th><th>状态</th><th class="right" style="width:270px">操作</th></tr></thead>
+  <thead><tr><th>名称</th><th>地址</th><th>类型</th><th>当前贡献</th><th>节目单</th><th>更新间隔</th><th>上次拉取</th><th>状态</th><th class="right" style="width:270px">操作</th></tr></thead>
   <tbody>
   {{range .Sources}}
+    {{$st := srcStat $.SrcStats .Name}}
     <tr>
       <td><b>{{.Name}}</b></td>
       <td class="mono muted ellipsis" title="{{.URL}}">{{.URL}}</td>
       <td class="nowrap">{{if .Builtin}}<span class="tag gold">内置</span>{{else}}<span class="tag">自定义</span>{{end}}</td>
-      {{$st := srcStat $.SrcStats .Name}}
       <td class="nowrap small">
         {{if $st.Unique}}<b>{{$st.Unique}}</b> 频道 / {{$st.Lines}} 线路{{else}}<span class="muted">无数据</span>{{end}}
       </td>
@@ -61,6 +62,17 @@
           </form>
           <div class="epg-out" data-epg-out="{{.ID}}"></div>
         </details>
+      </td>
+      <td class="nowrap small">
+        <form method="post" action="/admin/live/interval" class="inline">
+          <input type="hidden" name="id" value="{{.ID}}">
+          <input type="number" name="interval" value="{{.IntervalMin}}" min="0" max="10080" style="width:66px" title="分钟，0=跟随全局">
+          <button class="btn tiny" type="submit">改</button>
+        </form>
+        <span class="muted tiny">{{if .IntervalMin}}独立{{else}}全局{{end}}</span>
+      </td>
+      <td class="nowrap small">
+        {{if $st.LastFetch}}{{fmtAgo $st.LastFetch}}{{else}}<span class="muted">未拉取</span>{{end}}
       </td>
       <td>{{if .Enabled}}<span class="tag ok">启用</span>{{else}}<span class="tag">停用</span>{{end}}</td>
       <td class="right nowrap">
@@ -84,7 +96,7 @@
       </td>
     </tr>
   {{else}}
-    <tr><td colspan="7" class="muted">还没有直播源。</td></tr>
+    <tr><td colspan="9" class="muted">还没有直播源。</td></tr>
   {{end}}
   </tbody>
 </table>

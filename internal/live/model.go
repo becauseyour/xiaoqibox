@@ -7,12 +7,64 @@ import (
 
 // Channel 一个直播频道（同一频道可能有多条线路）。
 type Channel struct {
-	Name    string `json:"name"`
-	Group   string `json:"group"`
-	URL     string `json:"url"`
-	Logo    string `json:"logo,omitempty"`
-	Source  string `json:"source,omitempty"`
-	Latency int    `json:"latency,omitempty"` // 毫秒，0 表示未测
+	Name     string `json:"name"`
+	Group    string `json:"group"`               // 最终展示分组（策略处理后）
+	RawGroup string `json:"raw_group,omitempty"` // 源里的原始 group-title（清洗后）
+	URL      string `json:"url"`
+	Logo     string `json:"logo,omitempty"`
+	Source   string `json:"source,omitempty"`
+	Latency  int    `json:"latency,omitempty"` // 毫秒，0 表示未测
+}
+
+// cleanRawGroup 清洗源里的原始分组名：去空白、过滤伪分组、限长。
+func cleanRawGroup(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" || strings.Contains(s, "更新时间") || strings.Contains(s, "公告") {
+		return ""
+	}
+	// group-title 里常见 "央视/央视高清" 这种带斜杠的写法，取第一段更清爽
+	if i := strings.IndexAny(s, "/|"); i > 0 {
+		head := strings.TrimSpace(s[:i])
+		if head != "" {
+			s = head
+		}
+	}
+	r := []rune(s)
+	if len(r) > 20 {
+		s = string(r[:20])
+	}
+	return s
+}
+
+// ApplyGroupStrategy 决定分组命名：
+// 启用的自用源（非内置）贡献的原始分组数 >= 内置源贡献的大类分组数时，
+// 自用源频道改用原始 group-title 作为分组名；否则全部沿用 Classify 大类。
+// custom / builtin 为当前启用源的名称集合。
+func ApplyGroupStrategy(channels []Channel, custom, builtin map[string]bool) []Channel {
+	if len(custom) == 0 {
+		return channels
+	}
+	customGroups := map[string]bool{}
+	builtinGroups := map[string]bool{}
+	for _, c := range channels {
+		if custom[c.Source] && c.RawGroup != "" {
+			customGroups[c.RawGroup] = true
+		}
+		if builtin[c.Source] && c.Group != "" {
+			builtinGroups[c.Group] = true
+		}
+	}
+	if len(customGroups) == 0 || len(customGroups) < len(builtinGroups) {
+		return channels
+	}
+	out := make([]Channel, len(channels))
+	copy(out, channels)
+	for i := range out {
+		if custom[out[i].Source] && out[i].RawGroup != "" {
+			out[i].Group = out[i].RawGroup
+		}
+	}
+	return out
 }
 
 // Group 分组。

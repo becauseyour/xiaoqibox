@@ -439,17 +439,18 @@ func (s *Server) handleAdminLive(c *Ctx) {
 		}
 	}
 	data := map[string]any{
-		"Sources":  list,
-		"SrcStats": s.live.SourceStats(),
-		"Stats":    s.live.Stats(),
-		"Base":     base,
-		"LiveURLs": urls,
-		"EPGHosts": epgHosts,
-		"HasEPG":   anyEPG,
-		"AllEPG":   base + "/epg/all.xml?token=" + tok,
-		"AllM3U":   base + "/playlist.m3u?token=" + tok,
-		"AllTVBox": base + "/tvbox/config.json?token=" + tok,
-		"Notice":   "",
+		"Sources":        list,
+		"SrcStats":       s.live.SourceStats(),
+		"Stats":          s.live.Stats(),
+		"Base":           base,
+		"LiveURLs":       urls,
+		"EPGHosts":       epgHosts,
+		"HasEPG":         anyEPG,
+		"AllEPG":         base + "/epg/all.xml?token=" + tok,
+		"AllM3U":         base + "/playlist.m3u?token=" + tok,
+		"AllTVBox":       base + "/tvbox/config.json?token=" + tok,
+		"GlobalInterval": s.live.GlobalIntervalMin(),
+		"Notice":         "",
 	}
 	switch c.Query("ok") {
 	case "added":
@@ -458,6 +459,8 @@ func (s *Server) handleAdminLive(c *Ctx) {
 		data["Notice"] = "已开始后台同步，一分钟后刷新本页查看"
 	case "epg":
 		data["Notice"] = "节目单地址已保存"
+	case "interval":
+		data["Notice"] = "更新间隔已保存，下次到点生效"
 	}
 	switch c.Query("err") {
 	case "exists":
@@ -468,6 +471,18 @@ func (s *Server) handleAdminLive(c *Ctx) {
 	s.render(c, "admin_live", data)
 }
 
+// parseIntervalMin 解析更新间隔（分钟）。空/非法视为 0（跟随全局），上限 7 天。
+func parseIntervalMin(s string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil || n <= 0 {
+		return 0
+	}
+	if n > 7*24*60 {
+		return 7 * 24 * 60
+	}
+	return n
+}
+
 func (s *Server) handleAdminLiveAdd(c *Ctx) {
 	name := c.Form("name")
 	u := c.Form("url")
@@ -476,11 +491,22 @@ func (s *Server) handleAdminLiveAdd(c *Ctx) {
 		http.Redirect(c.W, c.R, "/admin/live?err=empty", http.StatusFound)
 		return
 	}
-	if err := s.st.AddLiveSource(name, u, epg, true); err != nil {
+	if err := s.st.AddLiveSource(name, u, epg, true, parseIntervalMin(c.Form("interval"))); err != nil {
 		http.Redirect(c.W, c.R, "/admin/live?err=exists", http.StatusFound)
 		return
 	}
 	http.Redirect(c.W, c.R, "/admin/live?ok=added", http.StatusFound)
+}
+
+// handleAdminLiveInterval 设置某个直播源的独立更新间隔。
+func (s *Server) handleAdminLiveInterval(c *Ctx) {
+	id := parseID(c.Form("id"))
+	if id <= 0 {
+		http.Redirect(c.W, c.R, "/admin/live", http.StatusFound)
+		return
+	}
+	_ = s.st.SetLiveSourceInterval(id, parseIntervalMin(c.Form("interval")))
+	http.Redirect(c.W, c.R, "/admin/live?ok=interval", http.StatusFound)
 }
 
 func (s *Server) handleAdminLiveToggle(c *Ctx) {

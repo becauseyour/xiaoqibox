@@ -12,9 +12,11 @@ ADMIN_PATH=$(printf '%s' "$ADMIN_PATH" | sed 's#^/*##; s#/*$##' | tr -cd 'A-Za-z
 echo "[XiaoQiBox] 管理端后缀: /${ADMIN_PATH}"
 
 APP_DIR="${APP_DIR:-/app}"
+DATA_DIR="${DATA_DIR:-/app/data}"
 STATIC="$APP_DIR/static"
 ASSETS="$STATIC/assets"
 BASE="$ASSETS/.xq-index-base.js"
+LIVE_CACHE="$DATA_DIR/xq-live"
 
 # 找到当前主 JS（品牌替换后的产物）
 MAIN_JS=""
@@ -42,23 +44,43 @@ cd "$APP_DIR"
 ./main &
 MAIN_PID=$!
 
-# 等待主程序就绪后初始化小七直播（首次部署自动写入 IPTV）
+# 小七直播：首启拉取 + 定时覆盖更新（拉不到用缓存）
 LIVE_INIT="${XQ_LIVE_INIT:-/usr/local/bin/xq-live-init.py}"
+LIVE_PID=""
 if [ -f "$LIVE_INIT" ]; then
+  INTERVAL_H="${XQ_LIVE_INTERVAL_HOURS:-24}"
+  # 只保留正整数，非法值回退 24
+  case "$INTERVAL_H" in ''|*[!0-9]*) INTERVAL_H=24;; esac
+  [ "$INTERVAL_H" -lt 1 ] && INTERVAL_H=24
+  INTERVAL_S=$((INTERVAL_H * 3600))
+  echo "[XiaoQiBox] 小七直播自动更新间隔: ${INTERVAL_H} 小时"
+
   (
+    # 等待主程序就绪
+    ready=0
     for i in $(seq 1 30); do
-      if curl -fsS "http://127.0.0.1:${PORT}/health" >/dev/null 2>&1; then
-        echo "[XiaoQiBox] 主程序就绪，开始初始化小七直播..."
-        python3 "$LIVE_INIT" "http://127.0.0.1:${PORT}" "$ASSETS" || \
-          echo "[XiaoQiBox] 直播初始化跳过/失败（不影响主程序）"
-        exit 0
-      fi
+      if curl -fsS "http://127.0.0.1:${PORT}/health" >/dev/null 2>&1; then ready=1; break; fi
       sleep 1
     done
-    echo "[XiaoQiBox] 等待主程序超时，跳过直播初始化"
+    if [ "$ready" != "1" ]; then
+      echo "[XiaoQiBox] 等待主程序超时，小七直播初始化跳过"
+      exit 0
+    fi
+    # 首次同步
+    echo "[XiaoQiBox] 首次初始化小七直播..."
+    python3 "$LIVE_INIT" "http://127.0.0.1:${PORT}" "$ASSETS" "$LIVE_CACHE" || \
+      echo "[XiaoQiBox] 首次直播初始化跳过/失败（不影响主程序）"
+    # 定时覆盖更新
+    while true; do
+      sleep "$INTERVAL_S"
+      echo "[XiaoQiBox] 定时更新小七直播..."
+      python3 "$LIVE_INIT" "http://127.0.0.1:${PORT}" "$ASSETS" "$LIVE_CACHE" || \
+        echo "[XiaoQiBox] 本次定时更新失败，沿用缓存"
+    done
   ) &
+  LIVE_PID=$!
 fi
 
-# 主程序退出则容器退出；转发终止信号
-trap 'kill "$MAIN_PID" 2>/dev/null || true' TERM INT
+# 主程序退出则容器退出；转发终止信号（含定时更新子进程）
+trap 'kill "$MAIN_PID" "$LIVE_PID" 2>/dev/null || true' TERM INT
 wait "$MAIN_PID"

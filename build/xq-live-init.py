@@ -1,18 +1,16 @@
 #!/usr/bin/env python3
-"""小七直播：启动时拉取公开直播源，分组后写入 OmniBox IPTV，实现部署即用。
+"""小七直播：拉取公开源 → 缓存 → 分组 → 覆盖式写入 OmniBox IPTV。
 
-设计：
-- 只在首次部署（IPTV 列表为空）时写入，数据持久化在 /data，重启不重复、不覆盖用户改动。
-- 用 OmniBox 原生 API 写入（首次无密码时无需 token；若已设密码且 IPTV 非空则跳过）。
-- M3U 文件落到静态目录 assets/，播放列表用「绝对 URL」交给 IPTV：OmniBox 后端
-  是 Go 程序，会拿 url 字段直接发 HTTP 请求，相对路径会报 unsupported protocol scheme ""。
-  默认用回环地址 http://127.0.0.1:<port>（容器内后端拉自己，零配置即可用）；
-  反向代理/外部访问场景可用 XQ_PUBLIC_BASE 覆盖。
-- 兼容旧版：把历史写入的相对路径 url 自动迁移为绝对 URL。
+机制（参考 akiralereal/iptv 的「定时从仓库更新，拉不到用内置版本」）：
+- 拉取结果缓存到持久化卷 /app/data/xq-live/，容器重建也不丢。
+- 每次运行：能拉到新数据就用新的并覆盖缓存；拉不到就读上次缓存继续用（降级，服务不中断）。
+- 写入 IPTV 用「覆盖式」：按名称匹配已有项则 PUT 更新，没有才 POST 新建，ID 稳定、不重复。
+- 清理 OmniBox 原生自带的 IPTV 源（所有非「小七直播-」开头的项），直播只留小七。
 - 纯标准库实现，零新增依赖。
 
-用法: python3 xq-live-init.py <api_base> <static_assets_dir>
+用法: python3 xq-live-init.py <api_base> <static_assets_dir> [cache_dir]
 """
+import datetime
 import json
 import os
 import re
@@ -23,45 +21,44 @@ import urllib.request
 
 API = (sys.argv[1] if len(sys.argv) > 1 else 'http://127.0.0.1:7812').rstrip('/')
 ASSETS = sys.argv[2] if len(sys.argv) > 2 else '/app/static/assets'
-# 播放列表基址：默认回环地址（后端在容器内拉自己，零配置）；可外部覆盖
+CACHE = sys.argv[3] if len(sys.argv) > 3 else '/app/data/xq-live'
+# 播放列表基址：默认回环地址（后端在容器内拉自己，零配置）；反代/外部访问可覆盖
 PUBLIC_BASE = (os.environ.get('XQ_PUBLIC_BASE') or API).rstrip('/')
 
-# 多源聚合：主源频道全（1300+），补充源提供海外/港澳台/特色频道，逐个兜底
+# 多源聚合：akiralereal(每日自动更新) + 主源频道全(1300+) + 海外/港澳台/特色兜底
 SOURCES = [
+    'https://raw.githubusercontent.com/akiralereal/iptv/main/IPTV.m3u',
+    'https://raw.githubusercontent.com/akiralereal/iptv/main/IPTV.m3u',
+    'https://raw.githubusercontent.com/akiralereal/iptv/main/IPTV-overseas.m3u',
     'https://raw.githubusercontent.com/zbefine/iptv/main/iptv.m3u',
     'https://raw.githubusercontent.com/Kimentanm/aptv/master/m3u/iptv.m3u',
     'https://testingcf.jsdelivr.net/gh/YueChan/Live@main/IPTV.m3u',
-    'https://raw.githubusercontent.com/akiralereal/iptv/main/IPTV.m3u',
-    'https://raw.githubusercontent.com/akiralereal/iptv/main/IPTV-overseas.m3u',
 ]
 
-# 大类分组规则（按频道名/原分组归类）
+GROUPS = ['央视', '卫视', '地方', '港澳台', '体育', '影视特色', '海外', '其他']
 PROVINCES = ('北京|上海|天津|重庆|河北|山西|辽宁|吉林|黑龙江|江苏|浙江|安徽|福建|'
              '江西|山东|河南|湖北|湖南|广东|海南|四川|贵州|云南|陕西|甘肃|青海|'
              '内蒙古|广西|西藏|宁夏|新疆')
 
 
+def log(*a):
+    print('[xq-live]', *a, flush=True)
+
+
 def big_group(name, orig):
     s = (name or '') + ' ' + (orig or '')
-    # 港澳台单列
     if re.search(r'香港|港澳|澳门|台湾|港台', s):
         return '港澳台'
-    # 央视（含 CCTV 编号）
     if re.search(r'CCTV|央视|中央', s, re.I):
         return '体育' if re.search(r'CCTV-?5|体育', s, re.I) and not re.search(r'CCTV-?(1|2|3|4|6|7|8|9)\b', s, re.I) else '央视'
-    # 体育
     if re.search(r'体育|运动|NBA|足球|篮球|体坛', s, re.I):
         return '体育'
-    # 真正的省级卫视（名字里带"卫视"）
     if re.search(r'卫视', s):
         return '卫视'
-    # 地方台（省份名，来自主源的 group-title）
     if re.search(PROVINCES, s):
         return '地方'
-    # 影视特色
     if re.search(r'电影|剧场|综艺|少儿|动画|纪录片|影视|电视剧|动漫|戏曲|音乐|新TV|NewTV', s, re.I):
         return '影视特色'
-    # 海外
     if re.search(r'国际|海外|BBC|CNN|NHK|Disc|国家地理|韩剧|日剧|外语|TVB|数码', s, re.I):
         return '海外'
     return '其他'
@@ -74,17 +71,14 @@ def fetch(url, timeout=20):
 
 
 def parse_m3u(text):
-    out = []
-    cur = None
+    out, cur = [], None
     for line in text.splitlines():
         line = line.strip()
         if line.startswith('#EXTINF:'):
             nm = re.search(r',([^,]*)$', line)
             gm = re.search(r'group-title="([^"]*)"', line, re.I)
-            cur = {
-                'name': (nm.group(1).strip() if nm else ''),
-                'orig': (gm.group(1) if gm else '')
-            }
+            cur = {'name': (nm.group(1).strip() if nm else ''),
+                   'orig': (gm.group(1) if gm else '')}
         elif line and not line.startswith('#') and cur and re.match(r'^https?://', line):
             out.append({'name': cur['name'], 'orig': cur['orig'], 'url': line})
             cur = None
@@ -93,80 +87,72 @@ def parse_m3u(text):
 
 def api(method, path, data=None, timeout=30):
     body = json.dumps(data).encode('utf-8') if data is not None else None
-    req = urllib.request.Request(API + path, data=body, method=method,
-                                 headers={'Content-Type': 'application/json'})
+    headers = {'Content-Type': 'application/json'}
+    # 若用户设了访问密码，可用 XQ_API_TOKEN 传入Bearer令牌，让定时更新也能改 IPTV。
+    # 不传也能工作：M3U 文件每次都会覆盖，直播源照样更新（仅 DB 元数据不改）。
+    token = os.environ.get('XQ_API_TOKEN', '').strip()
+    if token:
+        headers['Authorization'] = 'Bearer ' + token
+    req = urllib.request.Request(API + path, data=body, method=method, headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read().decode('utf-8', 'replace'))
 
 
-def log(*a):
-    print('[xq-live]', *a, flush=True)
-
-
 def m3u_url(fname):
-    """生成后端可直接拉取的绝对 URL（中文文件名做 percent-encode）。"""
     return '%s/assets/%s' % (PUBLIC_BASE, urllib.parse.quote(fname))
 
 
-def iptv_payload(it, url):
-    """构造 PUT /api/iptv/{id} 的完整表单，用于迁移旧数据。"""
-    return {
-        'name': it.get('name') or '',
-        'url': url,
-        'content': it.get('content') or '',
-        'type': it.get('type') or 'm3u',
-        'isActive': it.get('isActive', it.get('is_active', 1)),
-        'isDefault': it.get('isDefault', it.get('is_default', 0)),
-        'header': it.get('header') or '',
-        'remark': it.get('remark') or '',
+def list_iptv(page_size=500):
+    try:
+        r = api('GET', '/api/iptv?page=1&pageSize=%d' % page_size)
+        if not r.get('success'):
+            return []
+        return ((r.get('data') or {}).get('list') or [])
+    except Exception as e:
+        # 设密码且未给 token 时会 401；不影响直播（M3U 文件已覆盖更新）
+        log('读取 IPTV 列表失败（可能已设密码且未提供 XQ_API_TOKEN）: %s' % e)
+        return []
+
+
+# ---------- 缓存层 ----------
+def cache_path():
+    return os.path.join(CACHE, 'channels.json')
+
+
+def load_cache():
+    """读上次缓存的聚合频道（降级用）。"""
+    try:
+        with open(cache_path(), encoding='utf-8') as f:
+            d = json.load(f)
+        chans = d.get('channels') or []
+        log('读取缓存成功：%d 频道（缓存时间 %s）' % (len(chans), d.get('fetched_at', '未知')))
+        return chans
+    except Exception as e:
+        log('无可用缓存：%s' % e)
+        return []
+
+
+def save_cache(channels):
+    os.makedirs(CACHE, exist_ok=True)
+    data = {
+        'fetched_at': datetime.datetime.now().isoformat(timespec='seconds'),
+        'count': len(channels),
+        'sources': SOURCES,
+        'channels': channels,
     }
+    tmp = cache_path() + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(data, f, ensure_ascii=False)
+    os.replace(tmp, cache_path())
+    log('缓存已更新：%d 频道 -> %s' % (len(channels), cache_path()))
 
 
-def migrate_relative_urls():
-    """把旧版写入的相对路径播放列表 URL 迁移为绝对 URL（只动小七直播自己的项）。"""
-    try:
-        r = api('GET', '/api/iptv?page=1&pageSize=500')
-        items = (r.get('data') or {}).get('list', []) if r.get('success') else []
-    except Exception as e:
-        log('读取 IPTV 用于迁移失败（跳过迁移）:', e)
-        return
-    fixed = 0
-    for it in items:
-        name = it.get('name') or ''
-        url = it.get('url') or ''
-        if name.startswith('小七直播-') and url.startswith('/') and not url.startswith('//'):
-            new_url = PUBLIC_BASE + urllib.parse.quote(url)
-            try:
-                api('PUT', '/api/iptv/%s' % it.get('id'), iptv_payload(it, new_url))
-                fixed += 1
-                log('迁移 URL: %s -> %s' % (name, new_url))
-            except Exception as e:
-                log('迁移失败 %s: %s' % (name, e))
-    if fixed:
-        log('已迁移 %d 条相对路径播放列表。' % fixed)
-
-
-def main():
-    # 0) 兼容旧版：先迁移相对路径 URL
-    migrate_relative_urls()
-
-    # 1) 已有 IPTV 数据则跳过（保护用户已设密码/已自定义的情况）
-    try:
-        r = api('GET', '/api/iptv?page=1&pageSize=5')
-        items = (r.get('data') or {}).get('list', []) if r.get('success') else []
-        if items:
-            log('检测到已有 IPTV 数据（%d+ 条），跳过初始化以免覆盖。' % len(items))
-            return
-    except Exception as e:
-        log('读取 IPTV 列表失败，仍尝试初始化:', e)
-
-    # 2) 拉取并聚合
-    seen = set()
-    channels = []
+def resolve_channels():
+    """先拉新数据；任一源成功即覆盖缓存，全部失败则读缓存降级。"""
+    seen, channels, ok = set(), [], 0
     for src in SOURCES:
         try:
-            txt = fetch(src)
-            got = parse_m3u(txt)
+            got = parse_m3u(fetch(src))
             added = 0
             for ch in got:
                 key = (ch['name'], ch['url'])
@@ -175,69 +161,134 @@ def main():
                 seen.add(key)
                 channels.append(ch)
                 added += 1
+            ok += 1
             log('源 %s → %d 频道（新增 %d）' % (src.split('/')[-1], len(got), added))
         except Exception as e:
             log('源不可用 %s: %s' % (src.split('/')[-1], e))
-        if len(channels) >= 1500:
+        if len(channels) >= 2000:
             break
+    if channels:
+        save_cache(channels)
+        return channels, True
+    log('所有源均未拉到数据，降级使用上次缓存。')
+    return load_cache(), False
 
-    if not channels:
-        log('未获取到任何频道，跳过。')
-        return
 
-    # 3) 按大类分组
+# ---------- 写入层 ----------
+def group_channels(channels):
     groups = {}
     for ch in channels:
-        g = big_group(ch['name'], ch['orig'])
-        groups.setdefault(g, []).append(ch)
-    log('分组结果:', {k: len(v) for k, v in groups.items()})
+        groups.setdefault(big_group(ch['name'], ch['orig']), []).append(ch)
+    log('分组结果: %s' % {k: len(v) for k, v in groups.items()})
+    return groups
 
-    # 4) 生成 M3U 到 assets 并写入 IPTV（url 用绝对地址）
+
+def build_m3u(group, chs):
+    m3u = ['#EXTM3U']
+    for c in chs[:300]:
+        safe = c['name'].replace('"', '')
+        m3u.append('#EXTINF:-1 group-title="%s",%s' % (group, safe))
+        m3u.append(c['url'])
+    return '\n'.join(m3u) + '\n'
+
+
+def write_m3u_files(groups):
+    """同时写静态目录（供后端拉取）和缓存目录（容器重建兜底）。"""
     os.makedirs(ASSETS, exist_ok=True)
-    order = ['央视', '卫视', '地方', '港澳台', '体育', '影视特色', '海外', '其他']
-    created = 0
-    for g in order:
+    os.makedirs(CACHE, exist_ok=True)
+    result = {}
+    for g in GROUPS:
         chs = groups.get(g, [])
         if not chs:
             continue
-        m3u = ['#EXTM3U']
-        for c in chs[:300]:
-            safe = c['name'].replace('"', '')
-            m3u.append('#EXTINF:-1 group-title="%s",%s' % (g, safe))
-            m3u.append(c['url'])
+        content = build_m3u(g, chs)
         fname = 'xq-live-%s.m3u' % g
-        with open(os.path.join(ASSETS, fname), 'w', encoding='utf-8') as f:
-            f.write('\n'.join(m3u) + '\n')
-        payload = {
-            'name': '小七直播-%s' % g,
-            'url': m3u_url(fname),
-            'content': '\n'.join(m3u) + '\n',
-            'type': 'm3u',
-            'isActive': 1,
-        }
-        try:
-            resp = api('POST', '/api/iptv', payload)
-            if resp.get('success'):
-                created += 1
-                log('写入 IPTV: 小七直播-%s (%d 频道, url=%s)' % (g, len(chs[:300]), payload['url']))
-            else:
-                log('写入失败 %s: %s' % (g, resp.get('message')))
-        except Exception as e:
-            log('写入 IPTV 失败 %s: %s' % (g, e))
-        time.sleep(0.2)
+        for d in (ASSETS, CACHE):
+            tmp = os.path.join(d, fname + '.tmp')
+            with open(tmp, 'w', encoding='utf-8') as f:
+                f.write(content)
+            os.replace(tmp, os.path.join(d, fname))
+        result[g] = (fname, content, len(chs[:300]))
+    return result
 
-    # 5) 把「央视」设为默认分组，打开 /tv 首先看到央视而不是杂项「其他」
+
+def iptv_payload(name, url, content, base=None):
+    # 后端只接受 name/url/content/type/isActive 等字段；多余字段会触发 400，
+    # 更新时只传这些必要字段（ID 由 URL 携带），不动用户其它设置。
+    return {'name': name, 'url': url, 'content': content, 'type': 'm3u', 'isActive': 1}
+
+
+def sync_iptv(files):
+    """覆盖式同步：小七分组按名称 PUT/POST；删除 OmniBox 自带的 IPTV 源。"""
+    items = list_iptv()
+    # 列表读不到（如已设密码未提供 token）：跳过 DB 同步。
+    # 直播源本身已由 write_m3u_files 覆盖 assets 文件完成更新，服务不受影响。
+    if not items:
+        log('无法读取 IPTV 列表，跳过数据库同步；直播源已通过 M3U 文件更新。')
+        return
+    by_name = {(x.get('name') or ''): x for x in items}
+
+    # 1) 删除所有非「小七直播-」开头的项 = 去掉 OmniBox 原生官方直播源
+    removed = 0
+    for x in items:
+        nm = x.get('name') or ''
+        if not nm.startswith('小七直播-'):
+            try:
+                api('DELETE', '/api/iptv', {'ids': [x.get('id')]})
+                removed += 1
+                log('已移除 OmniBox 自带直播源: %s' % nm)
+            except Exception as e:
+                log('移除自带源失败 %s: %s' % (nm, e))
+    if not removed:
+        log('无 OmniBox 自带直播源需要清理。')
+
+    # 2) 小七分组：存在则更新，不存在则新建（ID 稳定，不重复）
+    created = updated = 0
+    for g in GROUPS:
+        if g not in files:
+            continue
+        fname, content, n = files[g]
+        name = '小七直播-%s' % g
+        payload = iptv_payload(name, m3u_url(fname), content, by_name.get(name))
+        try:
+            if name in by_name:
+                api('PUT', '/api/iptv/%s' % by_name[name].get('id'), payload)
+                updated += 1
+            else:
+                api('POST', '/api/iptv', payload)
+                created += 1
+            log('同步 IPTV: %s (%d 频道, %s)' % (name, n, '更新' if name in by_name else '新建'))
+        except Exception as e:
+            log('同步 IPTV 失败 %s: %s' % (name, e))
+        time.sleep(0.15)
+
+    # 3) 设「央视」为默认分组
     try:
-        r = api('GET', '/api/iptv?page=1&pageSize=100')
-        items = (r.get('data') or {}).get('list', []) if r.get('success') else []
-        cctv = next((x for x in items if (x.get('name') or '') == '小七直播-央视'), None)
-        if cctv:
+        fresh = list_iptv()
+        cctv = next((x for x in fresh if (x.get('name') or '') == '小七直播-央视'), None)
+        if cctv and not cctv.get('isDefault', cctv.get('is_default', 0)):
             api('POST', '/api/iptv/%s/default' % cctv.get('id'))
             log('已设置默认分组: 小七直播-央视')
     except Exception as e:
-        log('设置默认分组失败（不影响使用）:', e)
+        log('设置默认分组失败（不影响使用）: %s' % e)
 
-    log('完成，共写入 %d 个分组。' % created)
+    log('IPTV 同步完成：新建 %d / 更新 %d / 移除自带源 %d' % (created, updated, removed))
+
+
+def main():
+    log('=== 小七直播同步开始 %s ===' % datetime.datetime.now().isoformat(timespec='seconds'))
+    channels, fresh = resolve_channels()
+    if not channels:
+        log('无缓存也无新数据，本次跳过。')
+        return
+    groups = group_channels(channels)
+    files = write_m3u_files(groups)
+    log('已写入 M3U 文件 %d 个（静态目录 + 缓存目录）。' % len(files))
+    try:
+        sync_iptv(files)
+    except Exception as e:
+        log('IPTV 同步异常（直播文件仍可用）: %s' % e)
+    log('=== 小七直播同步结束（%s）===' % ('在线更新' if fresh else '缓存降级'))
 
 
 if __name__ == '__main__':

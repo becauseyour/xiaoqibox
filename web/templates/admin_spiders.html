@@ -1,0 +1,84 @@
+{{define "content"}}
+<h1 class="page-title">爬虫</h1>
+
+{{if .Notice}}<div class="alert ok">{{.Notice}}</div>{{end}}
+{{if .ErrMsg}}<div class="alert err">{{.ErrMsg}}</div>{{end}}
+
+<section class="panel">
+  <div class="spider-head">
+    <div>
+      <h2>JS / Python 爬虫</h2>
+      <p class="muted small">
+        与 OmniBox 同协议：脚本导出 <code>home / category / search / detail / play</code>，
+        用 <code>require("omnibox_sdk")</code> 发请求。保存后就是一个独立的影视源，会出现在首页、搜索和订阅里。
+      </p>
+    </div>
+    <a class="btn primary" href="/admin/spiders/edit">新建爬虫</a>
+  </div>
+
+  <div class="runtime-row">
+    <span class="tag {{if index .Runtime "js"}}ok{{else}}bad{{end}}">
+      Node {{if index .Runtime "js"}}可用{{else}}不可用{{end}}
+    </span>
+    <span class="tag {{if index .Runtime "py"}}ok{{else}}bad{{end}}">
+      Python {{if index .Runtime "py"}}可用{{else}}不可用{{end}}
+    </span>
+    <span class="muted small">解释器不可用时，设置 XQ_SPIDER_DOCKER=/usr/bin/docker 可借容器执行</span>
+  </div>
+</section>
+
+<section class="panel nopad">
+<table class="tbl">
+  <thead><tr><th>名称</th><th>语言</th><th>方法</th><th>状态</th><th class="right">操作</th></tr></thead>
+  <tbody>
+  {{range .Spiders}}
+    <tr>
+      <td class="nowrap" style="width:160px"><b>{{.Name}}</b></td>
+      <td class="nowrap" style="width:80px">
+        {{if eq .Lang "py"}}<span class="tag gold">Python</span>{{else}}<span class="tag gold">JS</span>{{end}}
+      </td>
+      <td class="mono muted small" style="max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+        {{.Ext}}
+      </td>
+      <td class="nowrap" style="width:60px">{{if .Enabled}}<span class="tag ok">启用</span>{{else}}<span class="tag">停用</span>{{end}}</td>
+      <td class="right nowrap" style="width:230px">
+        <a class="btn tiny" href="/admin/spiders/edit?id={{.ID}}">编辑</a>
+        <form method="post" action="/admin/spiders/toggle" class="inline">
+          <input type="hidden" name="id" value="{{.ID}}">
+          <input type="hidden" name="enabled" value="{{if .Enabled}}0{{else}}1{{end}}">
+          <button class="btn tiny" type="submit">{{if .Enabled}}停用{{else}}启用{{end}}</button>
+        </form>
+        <form method="post" action="/admin/spiders/delete" class="inline" onsubmit="return confirm('删除爬虫 {{.Name}}？')">
+          <input type="hidden" name="id" value="{{.ID}}">
+          <button class="btn tiny danger" type="submit">删除</button>
+        </form>
+      </td>
+    </tr>
+  {{else}}
+    <tr><td colspan="5" class="muted">还没有爬虫。点右上角「新建爬虫」，模板里已经填好可运行的骨架代码。</td></tr>
+  {{end}}
+  </tbody>
+</table>
+</section>
+
+<section class="panel">
+  <h2>能跑哪些爬虫</h2>
+  <table class="tbl">
+    <thead><tr><th style="width:150px">类型</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><b>JS 爬虫</b> <span class="tag ok">原生</span></td>
+        <td class="small">Node 直接执行，OmniBox 的 JS 模板能原样用。用 <code>cheerio</code>、<code>axios</code> 的模板需要自行 npm 安装依赖。</td>
+      </tr>
+      <tr>
+        <td><b>Python 爬虫</b> <span class="tag ok">原生</span></td>
+        <td class="small">python3 执行，<code>async def home(params, context)</code> 写法与 OmniBox 一致。标准库够用，第三方包需自行 pip 安装。</td>
+      </tr>
+      <tr>
+        <td>影视仓 / TVBox 的 <b>csp_xxx</b></td>
+        <td class="small">Java 爬虫，依赖客户端 dex 环境，服务端跑不了。请直接在 OK影视/影视仓里添加。</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+{{end}}

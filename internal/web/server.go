@@ -18,20 +18,22 @@ import (
 	"github.com/becauseyour/xiaoqibox/internal/auth"
 	"github.com/becauseyour/xiaoqibox/internal/config"
 	"github.com/becauseyour/xiaoqibox/internal/live"
+	"github.com/becauseyour/xiaoqibox/internal/spider"
 	"github.com/becauseyour/xiaoqibox/internal/store"
 	"github.com/becauseyour/xiaoqibox/internal/vod"
 )
 
 // Server HTTP 服务。
 type Server struct {
-	cfg    *config.Config
-	st     *store.Store
-	auth   *auth.Manager
-	vods   *vod.Aggregator
-	live   *live.Manager
-	pages  map[string]*template.Template
-	fsys   fs.FS
-	static http.Handler
+	cfg      *config.Config
+	st       *store.Store
+	auth     *auth.Manager
+	vods     *vod.Aggregator
+	live     *live.Manager
+	spiderRT *spider.Runtime
+	pages    map[string]*template.Template
+	fsys     fs.FS
+	static   http.Handler
 
 	baseIP   string
 	baseOnce sync.Once
@@ -53,15 +55,23 @@ func New(cfg *config.Config, st *store.Store, am *auth.Manager, lm *live.Manager
 	if err != nil {
 		return nil, err
 	}
+	rt := spider.NewRuntime(spider.Config{
+		Dir:       cfg.SpiderDir(),
+		NodeBin:   cfg.SpiderNodeBin(),
+		PyBin:     cfg.SpiderPythonBin(),
+		DockerBin: cfg.SpiderDockerBin(),
+		Image:     cfg.SpiderImageRef(),
+	})
 	s := &Server{
-		cfg:    cfg,
-		st:     st,
-		auth:   am,
-		vods:   vod.NewAggregator(),
-		live:   lm,
-		fsys:   sub,
-		static: http.StripPrefix("/static/", http.FileServer(http.FS(staticFS))),
-		pages:  map[string]*template.Template{},
+		cfg:      cfg,
+		spiderRT: rt,
+		st:       st,
+		auth:     am,
+		vods:     vod.NewAggregator(),
+		live:     lm,
+		fsys:     sub,
+		static:   http.StripPrefix("/static/", http.FileServer(http.FS(staticFS))),
+		pages:    map[string]*template.Template{},
 		loginGuard: &guard{
 			fails: map[string]*failInfo{},
 		},
@@ -78,6 +88,7 @@ var pageList = []string{
 
 var adminPageList = []string{
 	"admin_dashboard", "admin_users", "admin_invites", "admin_sites",
+	"admin_spiders", "admin_spider_edit",
 	"admin_live", "admin_settings", "admin_logs",
 }
 
@@ -195,6 +206,12 @@ func (s *Server) Handler() http.Handler {
 		{method: "POST", pattern: "/admin/sites/toggle", h: s.handleAdminSiteToggle, auth: true, admin: true},
 		{method: "GET", pattern: "/admin/sites/test", h: s.handleAdminSiteTest, auth: true, admin: true},
 		{method: "POST", pattern: "/admin/sites/import", h: s.handleAdminSiteImport, auth: true, admin: true},
+		{method: "GET", pattern: "/admin/spiders", h: s.handleAdminSpiders, auth: true, admin: true},
+		{method: "GET", pattern: "/admin/spiders/edit", h: s.handleAdminSpiderEdit, auth: true, admin: true},
+		{method: "POST", pattern: "/admin/spiders/save", h: s.handleAdminSpiderSave, auth: true, admin: true},
+		{method: "POST", pattern: "/admin/spiders/delete", h: s.handleAdminSpiderDelete, auth: true, admin: true},
+		{method: "POST", pattern: "/admin/spiders/toggle", h: s.handleAdminSpiderToggle, auth: true, admin: true},
+		{method: "POST", pattern: "/admin/spiders/test", h: s.handleAdminSpiderTest, auth: true, admin: true},
 		{method: "GET", pattern: "/admin/sites/parse-test", h: s.handleAdminParseTest, auth: true, admin: true},
 		{method: "GET", pattern: "/admin/live", h: s.handleAdminLive, auth: true, admin: true},
 		{method: "POST", pattern: "/admin/live/add", h: s.handleAdminLiveAdd, auth: true, admin: true},
@@ -444,8 +461,13 @@ func (s *Server) siteRefs() []vod.SiteRef {
 		return nil
 	}
 	out := make([]vod.SiteRef, 0, len(list))
-	for _, x := range list {
-		out = append(out, vod.SiteRef{Name: x.Name, API: x.API})
+	for i := range list {
+		x := &list[i]
+		ref := vod.SiteRef{Name: x.Name, API: x.API}
+		if x.Kind == store.SiteKindSpider && x.Script != "" {
+			ref.Spider = s.spiderOf(x)
+		}
+		out = append(out, ref)
 	}
 	return out
 }

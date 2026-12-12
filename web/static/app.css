@@ -613,3 +613,76 @@ h3 { font-size: 15px; }
   min-width: 0;
 }
 .drop-form.wide > button[type=submit] { align-self: flex-end; }
+
+/* ---------- 爬虫管理 ---------- */
+.spider-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.spider-head h2 { margin-bottom: 6px; }
+.spider-head p { margin: 0; max-width: 720px; }
+.runtime-row { display: flex; align-items: center; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+
+.editor-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 420px;
+  gap: 16px;
+  align-items: start;
+}
+.editor-form, .editor-test {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 18px;
+}
+.editor-test { position: sticky; top: 16px; }
+.editor-test h2 { margin-top: 0; }
+.editor-meta { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.editor-meta label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--muted); }
+.editor-meta label.grow { flex: 1; min-width: 220px; }
+.editor-form label.full { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; font-size: 12px; color: var(--muted); }
+.editor-form input[type=text], .editor-form select {
+  height: 32px; padding: 0 10px; border-radius: 8px; font-size: 13px;
+  background: var(--bg-2); border: 1px solid var(--line); color: var(--text);
+}
+.editor-form input[type=text] { width: 100%; }
+#script-code {
+  width: 100%;
+  min-height: 480px;
+  padding: 14px;
+  border-radius: 10px;
+  background: #0d1117;
+  color: #d7e3f4;
+  border: 1px solid var(--line);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.65;
+  tab-size: 2;
+  resize: vertical;
+}
+.editor-adv {
+  border: 1px solid var(--line); border-radius: 10px;
+  padding: 10px 12px; margin-bottom: 12px;
+}
+.editor-adv summary { cursor: pointer; font-size: 13px; }
+.editor-adv .editor-meta { margin: 10px 0 0; }
+.editor-actions { display: flex; align-items: center; gap: 10px; }
+
+.test-row { margin-bottom: 10px; }
+.test-row label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--muted); }
+.test-row input, .test-row select {
+  height: 32px; padding: 0 10px; border-radius: 8px; font-size: 13px;
+  background: var(--bg-2); border: 1px solid var(--line); color: var(--text);
+}
+.test-out { margin-top: 12px; }
+.test-out pre {
+  max-height: 320px; overflow: auto;
+  background: #0d1117; border: 1px solid var(--line); border-radius: 8px;
+  padding: 10px; font-size: 12px; line-height: 1.6; margin: 6px 0 10px;
+}
+.test-summary {
+  margin-top: 8px; padding: 8px 10px; border-radius: 8px;
+  background: rgba(255,255,255,.03); border: 1px solid var(--line);
+  font-size: 12.5px;
+}
+@media (max-width: 1100px) {
+  .editor-layout { grid-template-columns: 1fr; }
+  .editor-test { position: static; }
+}

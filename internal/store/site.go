@@ -11,6 +11,7 @@ const (
 	SiteKindCollect = "collect" // 苹果CMS 采集接口（默认）
 	SiteKindTVBox   = "tvbox"   // TVBox 风格：采集接口 + 解析服务
 	SiteKindCatVod  = "catvod"  // CatVod 爬虫口令（csp_xxx）
+	SiteKindSpider  = "spider"  // JS/Python 爬虫脚本（OmniBox 协议）
 )
 
 // Site 影视采集站。
@@ -29,6 +30,8 @@ type Site struct {
 	ParseSign string // 签名方式：none/access/md5/token
 	ParseKey  string // 签名密钥或 token
 	Ext       string // 爬虫 extras（JSON），csp_xxx 与 JS 爬虫用
+	Script    string // 爬虫脚本内容（Kind=spider 时）
+	Lang      string // 脚本语言：js / py
 }
 
 // Key 站点的稳定标识（用于播放参数，避免暴露数据库 ID）。
@@ -36,12 +39,13 @@ func (s *Site) Key() string { return s.Name }
 
 // SiteCols 站点查询字段（顺序与 siteArgs 对应）。
 const SiteCols = `id,name,api,enabled,sort,created_at,
-	kind,parse_api,parse_type,parse_ext,parse_sign,parse_key,ext`
+	kind,parse_api,parse_type,parse_ext,parse_sign,parse_key,ext,script,lang`
 
 // siteArgs 组装 Scan 目标。
 func siteArgs(x *Site, en *int) []any {
 	return []any{&x.ID, &x.Name, &x.API, en, &x.Sort, &x.CreatedAt,
-		&x.Kind, &x.ParseAPI, &x.ParseType, &x.ParseExt, &x.ParseSign, &x.ParseKey, &x.Ext}
+		&x.Kind, &x.ParseAPI, &x.ParseType, &x.ParseExt, &x.ParseSign, &x.ParseKey, &x.Ext,
+		&x.Script, &x.Lang}
 }
 
 // ListSites 列出资源站；enabledOnly 为 true 时只返回启用的。
@@ -81,6 +85,8 @@ func (s *Store) migrateSites() error {
 		{"parse_sign", "TEXT NOT NULL DEFAULT 'none'"},
 		{"parse_key", "TEXT NOT NULL DEFAULT ''"},
 		{"ext", "TEXT NOT NULL DEFAULT ''"},
+		{"script", "TEXT NOT NULL DEFAULT ''"},
+		{"lang", "TEXT NOT NULL DEFAULT 'js'"},
 	}
 	for _, c := range cols {
 		var n int
@@ -130,10 +136,20 @@ func (s *Store) SiteByID(id int64) (*Site, error) {
 	return &x, nil
 }
 
+// normalizeLang 脚本语言，空值默认 js。
+func normalizeLang(l string) string {
+	switch strings.TrimSpace(strings.ToLower(l)) {
+	case "py", "python":
+		return "py"
+	default:
+		return "js"
+	}
+}
+
 // normalizeKind 空值按采集站处理。
 func normalizeKind(k string) string {
 	switch strings.TrimSpace(k) {
-	case SiteKindTVBox, SiteKindCatVod:
+	case SiteKindTVBox, SiteKindCatVod, SiteKindSpider:
 		return strings.TrimSpace(k)
 	default:
 		return SiteKindCollect
@@ -155,20 +171,21 @@ func (s *Store) SaveSite(x *Site) error {
 	if x.ID > 0 {
 		_, err := s.db.Exec(
 			`UPDATE sites SET name=?, api=?, enabled=?, sort=?, kind=?, parse_api=?,
-			 parse_type=?, parse_ext=?, parse_sign=?, parse_key=?, ext=? WHERE id=?`,
+			 parse_type=?, parse_ext=?, parse_sign=?, parse_key=?, ext=?, script=?, lang=?
+			 WHERE id=?`,
 			strings.TrimSpace(x.Name), strings.TrimSpace(x.API), en, x.Sort, kind,
 			strings.TrimSpace(x.ParseAPI), x.ParseType, strings.TrimSpace(x.ParseExt),
 			strings.TrimSpace(x.ParseSign), strings.TrimSpace(x.ParseKey),
-			strings.TrimSpace(x.Ext), x.ID)
+			strings.TrimSpace(x.Ext), x.Script, normalizeLang(x.Lang), x.ID)
 		return err
 	}
 	_, err := s.db.Exec(
 		`INSERT INTO sites(name,api,enabled,sort,created_at,kind,parse_api,parse_type,
-		 parse_ext,parse_sign,parse_key,ext) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+		 parse_ext,parse_sign,parse_key,ext,script,lang) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		strings.TrimSpace(x.Name), strings.TrimSpace(x.API), en, x.Sort, now(), kind,
 		strings.TrimSpace(x.ParseAPI), x.ParseType, strings.TrimSpace(x.ParseExt),
 		strings.TrimSpace(x.ParseSign), strings.TrimSpace(x.ParseKey),
-		strings.TrimSpace(x.Ext))
+		strings.TrimSpace(x.Ext), x.Script, normalizeLang(x.Lang))
 	return err
 }
 

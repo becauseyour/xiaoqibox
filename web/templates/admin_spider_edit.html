@@ -1,0 +1,165 @@
+{{define "content"}}
+<h1 class="page-title">{{if .Site.ID}}编辑爬虫{{else}}新建爬虫{{end}}</h1>
+
+<div class="editor-layout">
+  <form method="post" action="/admin/spiders/save" class="editor-form" id="spider-form">
+    <input type="hidden" name="id" value="{{.Site.ID}}">
+
+    <div class="editor-meta">
+      <label><span>名称</span><input type="text" name="name" value="{{.Site.Name}}" placeholder="如：豆瓣推荐" required></label>
+      <label><span>语言</span>
+        <select name="lang" id="lang-select">
+          <option value="js" {{if ne .Site.Lang "py"}}selected{{end}}>JavaScript</option>
+          <option value="py" {{if eq .Site.Lang "py"}}selected{{end}}>Python</option>
+        </select>
+      </label>
+      <label class="chk"><input type="checkbox" name="enabled" value="1" {{if or .Site.Enabled (not .Site.ID)}}checked{{end}}> 启用</label>
+    </div>
+
+    <label class="full"><span>extras（JSON，可选）</span>
+      <input type="text" name="ext" value="{{.Site.Ext}}" placeholder='{"siteUrl":"https://..."}'>
+    </label>
+
+    <details class="editor-adv">
+      <summary>播放解析服务（可选）</summary>
+      <div class="editor-meta">
+        <label class="grow"><span>解析服务地址</span><input type="text" name="parse_api" value="{{.Site.ParseAPI}}" placeholder="https://... ?url="></label>
+        <label><span>签名</span>
+          <select name="parse_sign">
+            <option value="none" {{if or (eq .Site.ParseSign "none") (eq .Site.ParseSign "")}}selected{{end}}>不签名</option>
+            <option value="access" {{if eq .Site.ParseSign "access"}}selected{{end}}>access</option>
+            <option value="md5" {{if eq .Site.ParseSign "md5"}}selected{{end}}>md5</option>
+            <option value="token" {{if eq .Site.ParseSign "token"}}selected{{end}}>token</option>
+          </select>
+        </label>
+        <label><span>密钥</span><input type="text" name="parse_key" value="{{.Site.ParseKey}}"></label>
+      </div>
+      <p class="muted small">脚本 <code>play</code> 返回网页地址（不是 m3u8 直链）时，会用这里的服务再解析一次。</p>
+    </details>
+
+    <label class="full"><span>脚本内容</span>
+      <textarea name="script" id="script-code" spellcheck="false" rows="26">{{if .Site.Script}}{{.Site.Script}}{{else}}{{.Template}}{{end}}</textarea>
+    </label>
+
+    <div class="editor-actions">
+      <button class="btn primary" type="submit">保存</button>
+      <a class="btn" href="/admin/spiders">返回</a>
+      <span class="muted small">支持 <code>Ctrl/Cmd + S</code> 保存</span>
+    </div>
+  </form>
+
+  <aside class="editor-test">
+    <h2>测试台</h2>
+    <p class="muted small">先保存再测试，测的是当前编辑器里的代码。</p>
+
+    <div class="test-row">
+      <label><span>方法</span>
+        <select id="t-method">
+          <option value="home">home 首页</option>
+          <option value="category">category 分类</option>
+          <option value="search">search 搜索</option>
+          <option value="detail">detail 详情</option>
+          <option value="play">play 播放</option>
+        </select>
+      </label>
+    </div>
+    <div class="test-row" id="t-extra">
+      <label class="t-cat" style="display:none"><span>分类 ID</span><input type="text" id="t-category" placeholder="如 1"></label>
+      <label class="t-kw"><span>关键词</span><input type="text" id="t-keyword" value="庆余年"></label>
+      <label class="t-id" style="display:none"><span>影片 ID</span><input type="text" id="t-videoid"></label>
+      <label class="t-pid" style="display:none"><span>playId</span><input type="text" id="t-playid"></label>
+    </div>
+
+    <button class="btn primary" type="button" id="run-test">运行测试</button>
+
+    <div class="test-out" id="test-out">
+      <p class="muted small">点「运行测试」看结果。</p>
+    </div>
+  </aside>
+</div>
+
+<script>
+(function () {
+  var form = document.getElementById('spider-form');
+  var code = document.getElementById('script-code');
+  var out = document.getElementById('test-out');
+  var methodSel = document.getElementById('t-method');
+
+  function syncFields() {
+    var m = methodSel.value;
+    document.querySelector('.t-cat').style.display = m === 'category' ? '' : 'none';
+    document.querySelector('.t-kw').style.display = (m === 'search') ? '' : 'none';
+    document.querySelector('.t-id').style.display = (m === 'detail' || m === 'play') ? '' : 'none';
+    document.querySelector('.t-pid').style.display = m === 'play' ? '' : 'none';
+  }
+  methodSel.addEventListener('change', syncFields);
+  syncFields();
+
+  // Ctrl/Cmd + S 保存
+  document.addEventListener('keydown', function (e) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      form.submit();
+    }
+  });
+
+  // Tab 在编辑器里插入两个空格，不跳焦点
+  code.addEventListener('keydown', function (e) {
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      var s = code.selectionStart, t = code.selectionEnd;
+      code.value = code.value.slice(0, s) + '  ' + code.value.slice(t);
+      code.selectionStart = code.selectionEnd = s + 2;
+    }
+  });
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c];
+    });
+  }
+
+  document.getElementById('run-test').addEventListener('click', function () {
+    var btn = this;
+    btn.disabled = true;
+    out.innerHTML = '<p class="muted small">执行中…（首次运行要起进程，约 1～3 秒）</p>';
+
+    var fd = new FormData();
+    fd.append('id', form.querySelector('[name=id]').value || '0');
+    fd.append('name', form.querySelector('[name=name]').value || '');
+    fd.append('lang', document.getElementById('lang-select').value);
+    fd.append('ext', form.querySelector('[name=ext]').value || '');
+    fd.append('script', code.value);
+    fd.append('method', methodSel.value);
+    fd.append('category_id', document.getElementById('t-category').value);
+    fd.append('keyword', document.getElementById('t-keyword').value);
+    fd.append('video_id', document.getElementById('t-videoid').value);
+    fd.append('play_id', document.getElementById('t-playid').value);
+
+    fetch('/admin/spiders/test', { method: 'POST', body: fd })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        var html = '';
+        html += '<div class="test-res ' + (d.ok ? 'ok' : 'err') + '">' +
+                (d.ok ? '✔ ' : '✘ ') + esc(d.msg || '') +
+                (d.elapsed_ms != null ? '　' + d.elapsed_ms + 'ms' : '') + '</div>';
+        if (d.summary) {
+          html += '<div class="test-summary">' + esc(d.summary) + '</div>';
+        }
+        if (d.logs) {
+          html += '<details><summary class="muted small">脚本日志</summary><pre>' + esc(d.logs) + '</pre></details>';
+        }
+        if (d.data != null) {
+          html += '<details open><summary class="muted small">原始返回</summary><pre>' +
+                  esc(JSON.stringify(d.data, null, 2).slice(0, 20000)) + '</pre></details>';
+        }
+        out.innerHTML = html;
+      })
+      .catch(function (e) {
+        out.innerHTML = '<div class="test-res err">请求失败：' + esc(e.message) + '</div>';
+      })
+      .then(function () { btn.disabled = false; });
+  });
+})();
+</script>
+{{end}}

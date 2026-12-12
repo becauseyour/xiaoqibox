@@ -18,6 +18,12 @@ type Config struct {
 	LiveInterval  int    // 直播自动更新间隔（小时）
 	SessionSecret string // session 签名密钥；为空则用数据目录中的持久化随机值
 	Debug         bool
+
+	// 爬虫运行时
+	SpiderNode   string // node 可执行文件（默认 node）
+	SpiderPython string // python 可执行文件（默认 python3）
+	SpiderDocker string // 本机没有解释器时，用 docker 借容器执行（如 /usr/bin/docker）
+	SpiderImage  string // 借容器执行时使用的镜像
 }
 
 func env(key, def string) string {
@@ -61,8 +67,27 @@ func Load() *Config {
 		LiveInterval:  envInt("XQ_LIVE_INTERVAL_HOURS", 24),
 		SessionSecret: strings.TrimSpace(os.Getenv("XQ_SESSION_SECRET")),
 		Debug:         envBool("XQ_DEBUG", false),
+		SpiderNode:    env("XQ_SPIDER_NODE", "node"),
+		SpiderPython:  env("XQ_SPIDER_PYTHON", "python3"),
+		SpiderDocker:  strings.TrimSpace(os.Getenv("XQ_SPIDER_DOCKER")),
+		SpiderImage:   env("XQ_SPIDER_IMAGE", "node:22-alpine"),
 	}
 }
+
+// SpiderDir 爬虫脚本与 SDK 目录（放在数据卷内，升级不丢）。
+func (c *Config) SpiderDir() string { return c.DataDir + "/spiders" }
+
+// SpiderNodeBin node 可执行文件。
+func (c *Config) SpiderNodeBin() string { return c.SpiderNode }
+
+// SpiderPythonBin python 可执行文件。
+func (c *Config) SpiderPythonBin() string { return c.SpiderPython }
+
+// SpiderDockerBin 借容器执行时使用的 docker 路径。
+func (c *Config) SpiderDockerBin() string { return c.SpiderDocker }
+
+// SpiderImageRef 借容器执行时使用的镜像。
+func (c *Config) SpiderImageRef() string { return c.SpiderImage }
 
 // BaseURL 返回供客户端订阅使用的基址；未显式配置时由调用方传入探测结果。
 func (c *Config) BaseURL(detected string) string {

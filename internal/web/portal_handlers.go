@@ -66,9 +66,9 @@ func (s *Server) handleDetail(c *Ctx) {
 		s.renderError(c.W, c.R, http.StatusNotFound, "资源站不存在")
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.R.Context(), 14*time.Second)
+	ctx, cancel := context.WithTimeout(c.R.Context(), 30*time.Second)
 	defer cancel()
-	v, derr := s.vods.Client.Detail(ctx, ref.API, id)
+	v, derr := s.vodDetail(ctx, ref, id)
 	if derr != nil || v == nil {
 		s.renderError(c.W, c.R, http.StatusNotFound, "未找到该影片："+errText(derr))
 		return
@@ -113,9 +113,9 @@ func (s *Server) handlePlay(c *Ctx) {
 		s.renderError(c.W, c.R, http.StatusNotFound, "资源站不存在")
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.R.Context(), 14*time.Second)
+	ctx, cancel := context.WithTimeout(c.R.Context(), 30*time.Second)
 	defer cancel()
-	v, _ := s.vods.Client.Detail(ctx, ref.API, id)
+	v, _ := s.vodDetail(ctx, ref, id)
 	if v == nil || len(v.Lines) == 0 {
 		s.renderError(c.W, c.R, http.StatusNotFound, "该影片暂无可用播放地址")
 		return
@@ -244,11 +244,11 @@ func (s *Server) handleResolve(c *Ctx) {
 		writeJSON(c, 404, map[string]any{"ok": false, "msg": "资源站不存在"})
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.R.Context(), 22*time.Second)
+	ctx, cancel := context.WithTimeout(c.R.Context(), 40*time.Second)
 	defer cancel()
-	v, derr := s.vods.Client.Detail(ctx, ref.API, id)
+	v, derr := s.vodDetail(ctx, ref, id)
 	if derr != nil || v == nil {
-		writeJSON(c, 502, map[string]any{"ok": false, "msg": "获取详情失败"})
+		writeJSON(c, 502, map[string]any{"ok": false, "msg": "获取详情失败：" + errText(derr)})
 		return
 	}
 	if lineIdx < 0 || lineIdx >= len(v.Lines) {
@@ -261,7 +261,22 @@ func (s *Server) handleResolve(c *Ctx) {
 		return
 	}
 	raw := eps[epIdx].URL
-	playURL, hdrs, err := s.vods.Client.ResolveForSite(ctx, raw, sitePlayOf(ref))
+	var playURL string
+	var hdrs []string
+	if sp := s.spiderOf(ref); sp != nil {
+		// 爬虫：play 方法可能直接给直链，也可能给需要再解析的地址
+		if pr, perr := sp.Play(ctx, raw, v.Lines[lineIdx].Name); perr == nil && pr != nil {
+			if u := pr.ResolveURL(); u != "" {
+				raw = u
+			}
+			for k, val := range pr.Header {
+				hdrs = append(hdrs, k+"="+val)
+			}
+		}
+		playURL, hdrs = s.spiderPlayResolve(ctx, ref, raw)
+	} else {
+		playURL, hdrs, err = s.vods.Client.ResolveForSite(ctx, raw, sitePlayOf(ref))
+	}
 	if err != nil {
 		writeJSON(c, 502, map[string]any{
 			"ok": false, "msg": "解析播放地址失败：" + err.Error(), "raw": raw,

@@ -21,7 +21,8 @@ RUN go build -trimpath \
 # ---------- 运行阶段 ----------
 FROM alpine:3.20
 
-RUN apk add --no-cache ca-certificates tzdata curl && \
+# node 用于执行 JS 爬虫脚本（Python 爬虫用系统的 python3，没有时可用 XQ_SPIDER_DOCKER 借容器）
+RUN apk add --no-cache ca-certificates tzdata curl nodejs python3 && \
     addgroup -S app && adduser -S -G app app
 
 ENV TZ=Asia/Shanghai \

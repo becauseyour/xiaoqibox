@@ -12,6 +12,9 @@ import (
 type SiteRef struct {
 	Name string
 	API  string
+
+	// 爬虫站点（Kind=spider）时下面三个字段有值
+	Spider *SpiderSite
 }
 
 // Result 带来源的影片。
@@ -79,7 +82,16 @@ func (a *Aggregator) Search(ctx context.Context, sites []SiteRef, wd string) []R
 			defer wg.Done()
 			ctx2, cancel := context.WithTimeout(ctx, perSiteTimeout)
 			defer cancel()
-			list, err := a.Client.Search(ctx2, s.API, wd)
+			var list []Vod
+			var err error
+			if s.Spider != nil {
+				// 脚本要起进程，给更宽的时间
+				ctx2, cancel2 := context.WithTimeout(ctx, perSiteTimeout+14*time.Second)
+				defer cancel2()
+				list, err = s.Spider.Search(ctx2, wd, 1)
+			} else {
+				list, err = a.Client.Search(ctx2, s.API, wd)
+			}
 			if err != nil {
 				ch <- siteItem{idx: i}
 				return
@@ -108,13 +120,26 @@ func (a *Aggregator) Home(ctx context.Context, sites []SiteRef, perSite int) []R
 			defer wg.Done()
 			ctx2, cancel := context.WithTimeout(ctx, perSiteTimeout)
 			defer cancel()
-			pg, err := a.Client.List(ctx2, s.API, "", 1)
-			if err != nil || pg == nil {
-				ch <- siteItem{idx: i}
-				return
+			var items []Vod
+			if s.Spider != nil {
+				ctx2, cancel2 := context.WithTimeout(ctx, perSiteTimeout+14*time.Second)
+				defer cancel2()
+				_, list, err := s.Spider.Home(ctx2, 1)
+				if err != nil {
+					ch <- siteItem{idx: i}
+					return
+				}
+				items = list
+			} else {
+				pg, err := a.Client.List(ctx2, s.API, "", 1)
+				if err != nil || pg == nil {
+					ch <- siteItem{idx: i}
+					return
+				}
+				items = pg.List
 			}
 			out := make([]Result, 0, perSite)
-			for j, v := range pg.List {
+			for j, v := range items {
 				if j >= perSite {
 					break
 				}
@@ -137,6 +162,27 @@ func (a *Aggregator) Category(ctx context.Context, sites []SiteRef, cat string, 
 			defer wg.Done()
 			ctx2, cancel := context.WithTimeout(ctx, perSiteTimeout+3*time.Second)
 			defer cancel()
+			if s.Spider != nil {
+				c2, cancel2 := context.WithTimeout(ctx, perSiteTimeout+14*time.Second)
+				defer cancel2()
+				classes, list, err := s.Spider.Home(c2, 1)
+				if err != nil {
+					ch <- siteItem{idx: i}
+					return
+				}
+				typeID := pickCategory(classes, cat)
+				if typeID != "" {
+					if pg, err := s.Spider.Category(c2, typeID, page); err == nil && pg != nil {
+						list = pg.List
+					}
+				}
+				out := make([]Result, 0, len(list))
+				for _, v := range list {
+					out = append(out, Result{Site: s.Name, Vod: v})
+				}
+				ch <- siteItem{idx: i, res: out}
+				return
+			}
 			cats, err := a.Client.Categories(ctx2, s.API)
 			if err != nil {
 				ch <- siteItem{idx: i}

@@ -156,30 +156,61 @@ def save_cache(channels):
 
 
 def resolve_channels():
-    """先拉新数据；任一源成功即覆盖缓存，全部失败则读缓存降级。"""
+    """先拉新数据；任一源成功即覆盖缓存，全部失败或异常缩水则读缓存降级。"""
     seen, channels, ok = set(), [], 0
+
+    def pull(src):
+        """拉一个源并合并去重，返回该源频道数（失败返回 0）。"""
+        got = parse_m3u(fetch(src))
+        added = 0
+        for ch in got:
+            key = (ch['name'], ch['url'])
+            if key in seen:
+                continue
+            seen.add(key)
+            channels.append(ch)
+            added += 1
+        log('源 %s → %d 频道（新增 %d）' % (src.split('/')[-1], len(got), added))
+        return len(got)
+
     for src in SOURCES:
         try:
-            got = parse_m3u(fetch(src))
-            added = 0
-            for ch in got:
-                key = (ch['name'], ch['url'])
-                if key in seen:
-                    continue
-                seen.add(key)
-                channels.append(ch)
-                added += 1
+            n = pull(src)
+            # 轻量重试：源失败/为空且当前累计很少时再试一次，抵消偶发超时/限流，
+            # 避免首次部署因主源抖动只拿到零星频道。正常拿到数据时不重试。
+            if n == 0 and len(channels) < 500:
+                log('源 %s 无数据且累计频道少，重试一次…' % src.split('/')[-1])
+                time.sleep(1)
+                try:
+                    pull(src)
+                except Exception as e:
+                    log('源重试仍失败 %s: %s' % (src.split('/')[-1], e))
             ok += 1
-            log('源 %s → %d 频道（新增 %d）' % (src.split('/')[-1], len(got), added))
         except Exception as e:
             log('源不可用 %s: %s' % (src.split('/')[-1], e))
+            # 异常（超时等）且累计很少时也重试一次
+            if len(channels) < 500:
+                log('源 %s 异常且累计频道少，重试一次…' % src.split('/')[-1])
+                time.sleep(1)
+                try:
+                    pull(src)
+                except Exception as e2:
+                    log('源重试仍失败 %s: %s' % (src.split('/')[-1], e2))
         if len(channels) >= 2000:
             break
+
+    # 异常缩水保护：若本次拉到的频道数明显少于上次缓存（如某个大源临时超时，
+    # 只剩小源的少量频道），不用它覆盖好缓存，避免用户频道骤减。
+    cached = load_cache()
+    if channels and cached and len(channels) < len(cached) * 0.6:
+        log('本次仅拉到 %d 频道，不足上次缓存 %d 的 60%%；判定为源站异常，保留缓存。'
+            % (len(channels), len(cached)))
+        return cached, False
     if channels:
         save_cache(channels)
         return channels, True
     log('所有源均未拉到数据，降级使用上次缓存。')
-    return load_cache(), False
+    return cached, False
 
 
 # ---------- 写入层 ----------

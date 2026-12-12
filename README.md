@@ -49,6 +49,8 @@ docker compose up -d
 
 打开 `http://你的IP:7812`。
 
+> **数据目录权限**：容器以非 root 用户 `app` 运行。如果你先 `mkdir` 了宿主机目录再挂载，它默认属 `root`，容器会报 `unable to open database file: out of memory (14)`（SQLite 把「没权限」错报成内存不足）。执行 `chmod 777 /www/wwwroot/docker/xiaoqibox/data`，或改用命名卷 `-v xiaoqibox-data:/app/data`（Docker 会自动继承镜像内属主，最省事）。
+
 ### 首次登录（重要）
 
 第一次启动会自动创建管理员，**账号和密码统一默认为 `admin`**：

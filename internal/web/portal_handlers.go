@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -177,9 +178,33 @@ func (s *Server) handleMe(c *Ctx) {
 	case "fail":
 		errMsg = "修改失败，请重试"
 	}
+	// 管理员建好的订阅方案，用户在这里直接复制
+	tok := s.playlistToken(c.User.ID)
+	base := s.PublicBase()
+	subs, _ := s.st.ListSubscriptions()
+	type subItem struct {
+		Name     string
+		Slug     string
+		TVBoxURL string
+		M3UURL   string
+	}
+	subList := make([]subItem, 0, len(subs))
+	for _, x := range subs {
+		if !x.Enabled {
+			continue
+		}
+		subList = append(subList, subItem{
+			Name:     x.Name,
+			Slug:     x.Slug,
+			TVBoxURL: base + "/sub/" + url.PathEscape(x.Slug) + ".json?token=" + tok,
+			M3UURL:   base + "/sub/" + url.PathEscape(x.Slug) + ".m3u?token=" + tok,
+		})
+	}
+
 	data := map[string]any{
 		"History":       hist,
 		"Favs":          favs,
+		"Subs":          subList,
 		"OK":            okMsg,
 		"Error":         errMsg,
 		"Base":          s.PublicBase(),

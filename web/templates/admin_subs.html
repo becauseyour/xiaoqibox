@@ -1,0 +1,141 @@
+{{define "content"}}
+<h1 class="page-title">订阅方案</h1>
+
+{{if .Notice}}<div class="alert ok">{{.Notice}}</div>{{end}}
+{{if .ErrMsg}}<div class="alert err">{{.ErrMsg}}</div>{{end}}
+
+<section class="panel">
+  <div class="sub-head">
+    <div>
+      <h2>客户端怎么用</h2>
+      <p class="muted small">
+        TVBox、影视仓、OK影视、猫影视、TiviMate 都是「填一个地址」——下面任意一条都能直接用。
+        带 <code>token</code> 的是你个人专属地址，别外传。
+      </p>
+    </div>
+  </div>
+  <table class="tbl addr-tbl mt">
+    <tr>
+      <th>全部影视源 + 全部直播源</th>
+      <td class="mono ellipsis" title="{{.DefaultURL}}">{{.DefaultURL}}</td>
+      <td class="right nowrap"><button class="btn tiny" data-copy="{{.DefaultURL}}">复制</button></td>
+    </tr>
+    <tr>
+      <th>只要直播（M3U）</th>
+      <td class="mono ellipsis" title="{{.M3UURL}}">{{.M3UURL}}</td>
+      <td class="right nowrap"><button class="btn tiny" data-copy="{{.M3UURL}}">复制</button></td>
+    </tr>
+  </table>
+  <p class="muted small mt">
+    「影视源」在客户端里表现为不同的站点（点播内容），「直播源」在客户端里表现为不同的直播列表。
+    想让客户端只看到你挑的那几个，就在下面建一个订阅方案。
+  </p>
+</section>
+
+<section class="panel">
+  <h2>{{if .Edit}}编辑方案：{{.Edit.Name}}{{else}}新建订阅方案{{end}}</h2>
+  <form method="post" action="/admin/subs/save" class="sub-form">
+    <input type="hidden" name="id" value="{{if .Edit}}{{.Edit.ID}}{{else}}0{{end}}">
+
+    <div class="sub-meta">
+      <label><span>方案名称</span>
+        <input type="text" name="name" required placeholder="如：电视上只看这几个"
+               value="{{if .Edit}}{{.Edit.Name}}{{end}}">
+      </label>
+      <label><span>地址标识（可留空，自动生成）</span>
+        <input type="text" name="slug" placeholder="如 movie"
+               value="{{if .Edit}}{{.Edit.Slug}}{{end}}">
+      </label>
+      <label class="chk-line">
+        <input type="checkbox" name="enabled" value="1"
+               {{if .Edit}}{{if .Edit.Enabled}}checked{{end}}{{else}}checked{{end}}>
+        <span>启用</span>
+      </label>
+    </div>
+
+    <div class="sub-cols">
+      <div class="pick-box">
+        <div class="pick-head">
+          <b>影视源</b>
+          <span class="muted small">不勾 = 全部</span>
+        </div>
+        <div class="pick-list">
+          {{range .Sites}}
+            <label class="pick-item">
+              <input type="checkbox" name="sites" value="{{.Name}}"
+                {{if has $.EditSites .Name}}checked{{end}}>
+              <span class="pick-name">{{.Name}}</span>
+              <span class="pick-tag">
+                {{if eq .Kind "spider"}}爬虫{{else if eq .Kind "tvbox"}}解析{{else}}采集{{end}}
+              </span>
+              {{if not .Enabled}}<span class="pick-off">已停用</span>{{end}}
+            </label>
+          {{else}}
+            <p class="muted small">还没有资源站，先去「资源站」加几个。</p>
+          {{end}}
+        </div>
+      </div>
+
+      <div class="pick-box">
+        <div class="pick-head">
+          <b>直播源</b>
+          <span class="muted small">不勾 = 全部</span>
+        </div>
+        <div class="pick-list">
+          {{range .Lives}}
+            <label class="pick-item">
+              <input type="checkbox" name="lives" value="{{.ID}}"
+                {{if hasID $.EditLives .ID}}checked{{end}}>
+              <span class="pick-name">{{.Name}}</span>
+              {{if .Builtin}}<span class="pick-tag">内置</span>{{end}}
+              {{if not .Enabled}}<span class="pick-off">已停用</span>{{end}}
+            </label>
+          {{else}}
+            <p class="muted small">还没有直播源，先去「直播源」加一个。</p>
+          {{end}}
+        </div>
+      </div>
+    </div>
+
+    <div class="sub-actions">
+      <button class="btn primary" type="submit">{{if .Edit}}保存修改{{else}}创建方案{{end}}</button>
+      {{if .Edit}}<a class="btn" href="/admin/subs">取消</a>{{end}}
+    </div>
+  </form>
+</section>
+
+<section class="panel nopad">
+  <div class="panel-head">
+    <h2>已创建的方案</h2>
+    <span class="muted small">共 {{.Total}} 个</span>
+  </div>
+  <table class="tbl">
+    <thead>
+      <tr><th>名称</th><th>影视源</th><th>直播源</th><th>TVBox / OK影视 地址</th><th>状态</th><th class="right">操作</th></tr>
+    </thead>
+    <tbody>
+    {{range .Subs}}
+      <tr>
+        <td class="nowrap"><b>{{.Name}}</b><div class="mono muted tiny">/sub/{{.Slug}}</div></td>
+        <td class="sub-txt">{{.SiteNamesShow}}</td>
+        <td class="sub-txt">{{.LiveNamesShow}}</td>
+        <td class="mono ellipsis" style="max-width:320px" title="{{.TVBoxURL}}">{{.TVBoxURL}}</td>
+        <td class="nowrap">{{if .Enabled}}<span class="tag ok">启用</span>{{else}}<span class="tag">停用</span>{{end}}</td>
+        <td class="right nowrap" style="width:250px">
+          <button class="btn tiny" data-copy="{{.TVBoxURL}}">复制地址</button>
+          <a class="btn tiny" href="/admin/subs?id={{.ID}}">编辑</a>
+          <form method="post" action="/admin/subs/delete" class="inline"
+                onsubmit="return confirm('删除方案 {{.Name}}？')">
+            <input type="hidden" name="id" value="{{.ID}}">
+            <button class="btn tiny danger" type="submit">删除</button>
+          </form>
+        </td>
+      </tr>
+    {{else}}
+      <tr><td colspan="6" class="muted">还没有方案。上面的默认地址已经能用，建方案只是为了挑源。</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+</section>
+
+{{end}}

@@ -33,15 +33,16 @@
 
 <section class="panel nopad">
 <table class="tbl">
-  <thead><tr><th>名称</th><th>地址</th><th>类型</th><th>状态</th><th class="right">操作</th></tr></thead>
+  <thead><tr><th>名称</th><th>地址</th><th>类型</th><th>状态</th><th class="right" style="width:300px">操作</th></tr></thead>
   <tbody>
   {{range .Sources}}
     <tr>
       <td><b>{{.Name}}</b></td>
       <td class="mono muted ellipsis" title="{{.URL}}">{{.URL}}</td>
-      <td>{{if .Builtin}}<span class="tag gold">内置</span>{{else}}<span class="tag">自定义</span>{{end}}</td>
+      <td class="nowrap">{{if .Builtin}}<span class="tag gold">内置</span>{{else}}<span class="tag">自定义</span>{{end}}</td>
       <td>{{if .Enabled}}<span class="tag ok">启用</span>{{else}}<span class="tag">停用</span>{{end}}</td>
       <td class="right nowrap">
+        <button class="btn tiny" data-copy="{{index $.LiveURLs .ID}}" title="{{index $.LiveURLs .ID}}">复制订阅</button>
         <form method="post" action="/admin/live/toggle" class="inline">
           <input type="hidden" name="id" value="{{.ID}}">
           {{if .Enabled}}
@@ -57,8 +58,6 @@
           <input type="hidden" name="id" value="{{.ID}}">
           <button class="btn tiny danger" type="submit">删除</button>
         </form>
-        {{else}}
-        <span class="muted small">内置源不可删除，可停用</span>
         {{end}}
       </td>
     </tr>
@@ -70,8 +69,24 @@
 </section>
 
 <section class="panel">
-  <h2>播放列表地址</h2>
-  <p class="muted">账号的专属订阅地址请到「我的」页面查看（每个用户一个令牌）。当前站点基址：</p>
-  <div class="copy-row"><input readonly value="{{.Base}}/playlist.m3u?token=…" onclick="this.select()"></div>
+  <h2>整站订阅地址</h2>
+  <p class="muted small">给 TVBox / 影视仓 / OK影视 / 猫影视 用第一行；纯播放器（TiviMate、电视家）用第二行。</p>
+  <table class="tbl addr-tbl mt">
+    <tr>
+      <th>TVBox 配置（含点播站点）</th>
+      <td class="mono ellipsis" title="{{.AllTVBox}}">{{.AllTVBox}}</td>
+      <td class="right nowrap"><button class="btn tiny" data-copy="{{.AllTVBox}}">复制</button></td>
+    </tr>
+    <tr>
+      <th>全部直播（M3U）</th>
+      <td class="mono ellipsis" title="{{.AllM3U}}">{{.AllM3U}}</td>
+      <td class="right nowrap"><button class="btn tiny" data-copy="{{.AllM3U}}">复制</button></td>
+    </tr>
+  </table>
+  <p class="muted small mt">
+    只想订某几个源？去「订阅」页建一个方案，勾选要的影视源和直播源，会生成专属地址。
+    表格里每个直播源的「复制订阅」是单源地址，只含这一个源。
+  </p>
 </section>
+
 {{end}}

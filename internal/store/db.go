@@ -88,6 +88,16 @@ CREATE TABLE IF NOT EXISTS favorites (
   UNIQUE(user_id, site, vod_id)
 );
 
+CREATE TABLE IF NOT EXISTS subscriptions (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  name       TEXT    NOT NULL,
+  slug       TEXT    NOT NULL UNIQUE,
+  sites      TEXT    NOT NULL DEFAULT '',
+  live_ids   TEXT    NOT NULL DEFAULT '',
+  enabled    INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS login_logs (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id    INTEGER NOT NULL DEFAULT 0,

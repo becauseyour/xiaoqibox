@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -110,7 +111,13 @@ func main() {
 	authMgr := auth.NewManager(secret, 30*24*time.Hour)
 
 	speedtest := os.Getenv("XQ_SPEEDTEST") != "0"
-	liveMgr := live.NewManager(st, cfg.DataDir, time.Duration(cfg.LiveInterval)*time.Hour, speedtest, 2)
+	keep := 2 // 每个频道保留几条最快线路
+	if v := os.Getenv("XQ_SPEEDTEST_KEEP"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= 11 {
+			keep = n
+		}
+	}
+	liveMgr := live.NewManager(st, cfg.DataDir, time.Duration(cfg.LiveInterval)*time.Hour, speedtest, keep)
 
 	srv, err := web.New(cfg, st, authMgr, liveMgr, assets)
 	if err != nil {

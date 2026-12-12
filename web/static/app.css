@@ -686,3 +686,68 @@ h3 { font-size: 15px; }
   .editor-layout { grid-template-columns: 1fr; }
   .editor-test { position: static; }
 }
+
+/* ---------- 订阅方案 ---------- */
+.sub-head p { margin: 6px 0 0; max-width: 820px; }
+.addr-tbl th { width: 200px; }
+.addr-tbl td.mono { max-width: 520px; }
+
+.sub-form { margin-top: 4px; }
+.sub-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+}
+.sub-meta label {
+  display: flex; flex-direction: column; gap: 5px;
+  font-size: 12px; color: var(--muted); flex: 1; min-width: 200px;
+}
+.sub-meta input[type=text] {
+  height: 34px; padding: 0 10px; border-radius: 8px; font-size: 13px;
+  background: var(--bg-2); border: 1px solid var(--line); color: var(--text);
+}
+.sub-meta label.chk-line {
+  flex: 0 0 auto; min-width: 0;
+  flex-direction: row; align-items: center; gap: 6px;
+  height: 34px; font-size: 13px; color: var(--text);
+}
+
+.sub-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  margin-top: 14px;
+}
+.pick-box {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(255,255,255,.015);
+  overflow: hidden;
+}
+.pick-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(255,255,255,.02);
+}
+.pick-list { padding: 8px; max-height: 320px; overflow: auto; }
+.pick-item {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 8px; border-radius: 7px;
+  font-size: 13px; cursor: pointer;
+}
+.pick-item:hover { background: rgba(255,255,255,.04); }
+.pick-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick-tag {
+  font-size: 11px; padding: 1px 6px; border-radius: 5px;
+  background: rgba(255,255,255,.06); color: var(--muted);
+}
+.pick-off { font-size: 11px; color: #d08; opacity: .8; }
+.sub-actions { display: flex; gap: 10px; margin-top: 16px; }
+.sub-txt { max-width: 260px; font-size: 12.5px; color: var(--muted); }
+.tiny { font-size: 11px; }
+
+@media (max-width: 900px) {
+  .sub-cols { grid-template-columns: 1fr; }
+}

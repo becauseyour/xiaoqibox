@@ -67,48 +67,14 @@ func (s *Server) authorizePlaylist(c *Ctx) bool {
 	return u != nil && !u.IsBanned()
 }
 
-// handleTVBoxConfig 返回 TVBox/OK影视 可直接导入的配置。
+// handleTVBoxConfig 返回 TVBox/OK影视 可直接导入的配置（全部启用的源）。
 func (s *Server) handleTVBoxConfig(c *Ctx) {
-	var u *store.User
-	if tok := c.Query("token"); tok != "" {
-		u = s.userByPlaylistToken(tok)
-	}
+	u := s.subUser(c)
 	if u == nil {
-		u = s.userFromRequest(c.R)
-	}
-	if u == nil || u.IsBanned() {
 		writeJSON(c, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
 		return
 	}
-	base := s.PublicBase()
-	tok := s.playlistToken(u.ID)
-
-	sites, _ := s.st.ListSites(true)
-	siteList := make([]map[string]any, 0, len(sites))
-	for i, x := range sites {
-		siteList = append(siteList, map[string]any{
-			"key":         "xq" + itoa(i),
-			"name":        x.Name,
-			"type":        1,
-			"api":         base + "/tvbox/api?site=" + url.QueryEscape(x.Name) + "&token=" + tok,
-			"searchable":  1,
-			"quickSearch": 1,
-			"filterable":  0,
-		})
-	}
-
-	cfg := map[string]any{
-		"sites": siteList,
-		"lives": []map[string]any{
-			{
-				"name": "小七直播",
-				"type": 0,
-				"url":  base + "/playlist.m3u?token=" + tok,
-			},
-		},
-		"flags": []string{"youku", "qq", "iqiyi", "qiyi", "letv", "sohu", "tudou", "pptv", "mgtv", "wasu", "bilibili"},
-	}
-	writeJSON(c, http.StatusOK, cfg)
+	writeJSON(c, http.StatusOK, s.buildTVBoxConfig(u, nil))
 }
 
 // handleTVBoxAPI 兼容苹果CMS的 JSON 接口，供 TVBox/OK影视 调用。
@@ -145,6 +111,12 @@ func (s *Server) handleTVBoxAPI(c *Ctx) {
 	}
 	if params.Get("ac") == "" {
 		params.Set("ac", "list")
+	}
+
+	// 爬虫站点：本地执行脚本并翻译成苹果CMS 格式，客户端无感
+	if ref.Kind == store.SiteKindSpider {
+		s.serveSpiderAsCMS(c, ref, params)
+		return
 	}
 
 	target := strings.TrimRight(ref.API, "/") + "/?" + params.Encode()

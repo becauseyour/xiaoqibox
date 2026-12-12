@@ -79,8 +79,24 @@ func templateFuncs() template.FuncMap {
 			return s
 		},
 		"hasPrefix": strings.HasPrefix,
-		"lower":     strings.ToLower,
-		"join":      strings.Join,
+		"has": func(list []string, v string) bool {
+			for _, x := range list {
+				if x == v {
+					return true
+				}
+			}
+			return false
+		},
+		"hasID": func(list []int64, v int64) bool {
+			for _, x := range list {
+				if x == v {
+					return true
+				}
+			}
+			return false
+		},
+		"lower": strings.ToLower,
+		"join":  strings.Join,
 		"deref": func(p *string) string {
 			if p == nil {
 				return ""

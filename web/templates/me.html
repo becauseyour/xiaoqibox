@@ -25,6 +25,23 @@
     <label>影视接口（TVBox / OK影视 配置）</label>
     <input readonly value="{{.Base}}/tvbox/config.json?token={{.PlaylistToken}}" onclick="this.select()">
   </div>
+
+  {{if .Subs}}
+  <h3 class="mt-lg">管理员配置好的方案</h3>
+  <p class="muted small">这些方案只包含选定的影视源和直播源，按需取用。</p>
+  <table class="tbl">
+    <thead><tr><th>方案</th><th>TVBox / OK影视 地址</th><th>只要直播</th></tr></thead>
+    <tbody>
+    {{range .Subs}}
+      <tr>
+        <td class="nowrap"><b>{{.Name}}</b></td>
+        <td class="mono ellipsis" title="{{.TVBoxURL}}">{{.TVBoxURL}}</td>
+        <td class="mono ellipsis small" title="{{.M3UURL}}">{{.M3UURL}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{end}}
 </section>
 
 <section class="panel">

@@ -424,10 +424,28 @@ func (s *Server) handleAdminSiteImport(c *Ctx) {
 
 func (s *Server) handleAdminLive(c *Ctx) {
 	list, _ := s.st.ListLiveSources(false)
+	base := s.PublicBase()
+	tok := s.playlistToken(c.User.ID)
+
+	// 每个源单独一条订阅地址，客户端里可以只订这一个源
+	urls := make(map[int64]string, len(list))
+	for _, x := range list {
+		urls[x.ID] = fmt.Sprintf("%s/live/%d.m3u?token=%s", base, x.ID, tok)
+	}
 	data := map[string]any{
-		"Sources": list,
-		"Stats":   s.live.Stats(),
-		"Base":    s.PublicBase(),
+		"Sources":  list,
+		"Stats":    s.live.Stats(),
+		"Base":     base,
+		"LiveURLs": urls,
+		"AllM3U":   base + "/playlist.m3u?token=" + tok,
+		"AllTVBox": base + "/tvbox/config.json?token=" + tok,
+		"Notice":   "",
+	}
+	switch c.Query("ok") {
+	case "added":
+		data["Notice"] = "已添加，稍后自动同步（也可点「立即重新拉取」）"
+	case "syncing":
+		data["Notice"] = "已开始后台同步，一分钟后刷新本页查看"
 	}
 	s.render(c, "admin_live", data)
 }

@@ -89,7 +89,7 @@ var pageList = []string{
 var adminPageList = []string{
 	"admin_dashboard", "admin_users", "admin_invites", "admin_sites",
 	"admin_spiders", "admin_spider_edit",
-	"admin_live", "admin_settings", "admin_logs",
+	"admin_subs", "admin_live", "admin_settings", "admin_logs",
 }
 
 func (s *Server) loadTemplates() error {
@@ -174,6 +174,10 @@ func (s *Server) Handler() http.Handler {
 		{method: "GET", pattern: "/playlist.m3u", h: s.handlePlaylist},
 		{method: "GET", pattern: "/tvbox/config.json", h: s.handleTVBoxConfig},
 		{method: "GET", pattern: "/tvbox/api", h: s.handleTVBoxAPI},
+		// 订阅方案：/sub/{slug}.json 给 TVBox、/sub/{slug}.m3u 给播放器
+		{method: "GET", pattern: "/sub/", prefix: true, h: s.handleSubEntry},
+		// 单个直播源：/live/{id}.m3u
+		{method: "GET", pattern: "/live/", prefix: true, h: s.handleLiveSourceM3U},
 
 		// 用户端
 		{method: "GET", pattern: "/", h: s.handleHome, auth: true},
@@ -213,6 +217,9 @@ func (s *Server) Handler() http.Handler {
 		{method: "POST", pattern: "/admin/spiders/toggle", h: s.handleAdminSpiderToggle, auth: true, admin: true},
 		{method: "POST", pattern: "/admin/spiders/test", h: s.handleAdminSpiderTest, auth: true, admin: true},
 		{method: "GET", pattern: "/admin/sites/parse-test", h: s.handleAdminParseTest, auth: true, admin: true},
+		{method: "GET", pattern: "/admin/subs", h: s.handleAdminSubs, auth: true, admin: true},
+		{method: "POST", pattern: "/admin/subs/save", h: s.handleAdminSubSave, auth: true, admin: true},
+		{method: "POST", pattern: "/admin/subs/delete", h: s.handleAdminSubDelete, auth: true, admin: true},
 		{method: "GET", pattern: "/admin/live", h: s.handleAdminLive, auth: true, admin: true},
 		{method: "POST", pattern: "/admin/live/add", h: s.handleAdminLiveAdd, auth: true, admin: true},
 		{method: "POST", pattern: "/admin/live/toggle", h: s.handleAdminLiveToggle, auth: true, admin: true},

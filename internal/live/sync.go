@@ -40,6 +40,7 @@ type Manager struct {
 
 	mu        sync.RWMutex
 	channels  []Channel
+	bySource  map[string][]Channel // 按直播源分组（订阅方案按源输出用）
 	groups    []Group
 	stats     Stats
 	playlist  string
@@ -48,8 +49,9 @@ type Manager struct {
 }
 
 type cacheFile struct {
-	SavedAt  time.Time `json:"saved_at"`
-	Channels []Channel `json:"channels"`
+	SavedAt  time.Time            `json:"saved_at"`
+	Channels []Channel            `json:"channels"`
+	BySource map[string][]Channel `json:"by_source,omitempty"`
 }
 
 // NewManager 创建管理器。
@@ -86,6 +88,13 @@ func (m *Manager) loadCache() []Channel {
 	if err := json.Unmarshal(b, &cf); err != nil {
 		return nil
 	}
+	// 老缓存没有 by_source，按需重建
+	if len(cf.BySource) == 0 && len(cf.Channels) > 0 {
+		cf.BySource = groupBySource(cf.Channels)
+	}
+	m.mu.Lock()
+	m.bySource = cf.BySource
+	m.mu.Unlock()
 	return cf.Channels
 }
 
@@ -93,7 +102,11 @@ func (m *Manager) saveCache(chs []Channel) {
 	if err := os.MkdirAll(m.dataDir, 0o755); err != nil {
 		return
 	}
-	b, err := json.MarshalIndent(cacheFile{SavedAt: time.Now(), Channels: chs}, "", "  ")
+	b, err := json.MarshalIndent(cacheFile{
+		SavedAt:  time.Now(),
+		Channels: chs,
+		BySource: groupBySource(chs),
+	}, "", "  ")
 	if err != nil {
 		return
 	}
@@ -200,6 +213,15 @@ func (m *Manager) Sync(ctx context.Context) error {
 	return nil
 }
 
+// groupBySource 按直播源名称分桶。
+func groupBySource(channels []Channel) map[string][]Channel {
+	out := map[string][]Channel{}
+	for _, c := range channels {
+		out[c.Source] = append(out[c.Source], c)
+	}
+	return out
+}
+
 // publish 生成分组与播放列表（内存 + 落盘）。
 func (m *Manager) publish(channels []Channel) {
 	groups := BuildGroups(channels)
@@ -207,6 +229,7 @@ func (m *Manager) publish(channels []Channel) {
 
 	m.mu.Lock()
 	m.channels = channels
+	m.bySource = groupBySource(channels)
 	m.groups = groups
 	m.playlist = text
 	m.mu.Unlock()
@@ -275,6 +298,45 @@ func (m *Manager) Playlist() string {
 		return string(b)
 	}
 	return "#EXTM3U\n"
+}
+
+// SourceNames 返回当前已收录频道涉及的源名称。
+func (m *Manager) SourceNames() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]string, 0, len(m.bySource))
+	for k := range m.bySource {
+		out = append(out, k)
+	}
+	return out
+}
+
+// PlaylistOf 输出指定源的 M3U；names 为空时返回全量。
+// 若指定源一个频道都没匹配到（刚启动还没同步、或源已改名），退回全量，
+// 避免客户端拿到空列表。
+func (m *Manager) PlaylistOf(names []string) string {
+	if len(names) == 0 {
+		return m.Playlist()
+	}
+	groups := m.GroupsOf(names)
+	if len(groups) == 0 {
+		return m.Playlist()
+	}
+	return BuildM3U(groups)
+}
+
+// GroupsOf 取指定源的分组快照；names 为空时返回全量。
+func (m *Manager) GroupsOf(names []string) []Group {
+	if len(names) == 0 {
+		return m.Groups()
+	}
+	m.mu.RLock()
+	merged := make([]Channel, 0, 1024)
+	for _, n := range names {
+		merged = append(merged, m.bySource[n]...)
+	}
+	m.mu.RUnlock()
+	return BuildGroups(merged)
 }
 
 // Stats 返回状态快照。
@@ -356,6 +418,15 @@ func (m *Manager) Speedtest(ctx context.Context) {
 	}
 
 	trimmed := KeepFastest(channels, latency, m.keep)
+	// 同时按源各自精简一份：订阅方案里只选某个源时，用的是这份，
+	// 不会被别的源的线路挤掉。
+	bySrc := map[string][]Channel{}
+	for name, list := range groupBySource(channels) {
+		bySrc[name] = KeepFastest(list, latency, m.keep)
+	}
+	m.mu.Lock()
+	m.bySource = bySrc
+	m.mu.Unlock()
 	m.publish(trimmed)
 	m.saveCache(trimmed)
 

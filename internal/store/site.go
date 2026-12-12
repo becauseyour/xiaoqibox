@@ -32,6 +32,14 @@ type Site struct {
 	Ext       string // 爬虫 extras（JSON），csp_xxx 与 JS 爬虫用
 	Script    string // 爬虫脚本内容（Kind=spider 时）
 	Lang      string // 脚本语言：js / py
+
+	// 爬虫来源与更新追踪（本地上传 / GitHub 导入）
+	Source     string // manual / upload / github
+	SourceURL  string // GitHub 仓库地址或上传文件名
+	SourcePath string // 仓库内的相对路径
+	SourceRef  string // 分支名
+	ScriptSHA  string // 脚本内容 SHA256，用于检测更新
+	UpdatedAt  int64  // 最近一次同步/更新时间
 }
 
 // Key 站点的稳定标识（用于播放参数，避免暴露数据库 ID）。
@@ -39,13 +47,15 @@ func (s *Site) Key() string { return s.Name }
 
 // SiteCols 站点查询字段（顺序与 siteArgs 对应）。
 const SiteCols = `id,name,api,enabled,sort,created_at,
-	kind,parse_api,parse_type,parse_ext,parse_sign,parse_key,ext,script,lang`
+	kind,parse_api,parse_type,parse_ext,parse_sign,parse_key,ext,script,lang,
+	source,source_url,source_path,source_ref,script_sha,updated_at`
 
 // siteArgs 组装 Scan 目标。
 func siteArgs(x *Site, en *int) []any {
 	return []any{&x.ID, &x.Name, &x.API, en, &x.Sort, &x.CreatedAt,
 		&x.Kind, &x.ParseAPI, &x.ParseType, &x.ParseExt, &x.ParseSign, &x.ParseKey, &x.Ext,
-		&x.Script, &x.Lang}
+		&x.Script, &x.Lang, &x.Source, &x.SourceURL, &x.SourcePath, &x.SourceRef,
+		&x.ScriptSHA, &x.UpdatedAt}
 }
 
 // ListSites 列出资源站；enabledOnly 为 true 时只返回启用的。
@@ -86,6 +96,12 @@ func (s *Store) migrateSites() error {
 		{"ext", "TEXT NOT NULL DEFAULT ''"},
 		{"script", "TEXT NOT NULL DEFAULT ''"},
 		{"lang", "TEXT NOT NULL DEFAULT 'js'"},
+		{"source", "TEXT NOT NULL DEFAULT ''"},
+		{"source_url", "TEXT NOT NULL DEFAULT ''"},
+		{"source_path", "TEXT NOT NULL DEFAULT ''"},
+		{"source_ref", "TEXT NOT NULL DEFAULT ''"},
+		{"script_sha", "TEXT NOT NULL DEFAULT ''"},
+		{"updated_at", "INTEGER NOT NULL DEFAULT 0"},
 	})
 }
 
@@ -157,21 +173,25 @@ func (s *Store) SaveSite(x *Site) error {
 	if x.ID > 0 {
 		_, err := s.db.Exec(
 			`UPDATE sites SET name=?, api=?, enabled=?, sort=?, kind=?, parse_api=?,
-			 parse_type=?, parse_ext=?, parse_sign=?, parse_key=?, ext=?, script=?, lang=?
+			 parse_type=?, parse_ext=?, parse_sign=?, parse_key=?, ext=?, script=?, lang=?,
+			 source=?, source_url=?, source_path=?, source_ref=?, script_sha=?, updated_at=?
 			 WHERE id=?`,
 			strings.TrimSpace(x.Name), strings.TrimSpace(x.API), en, x.Sort, kind,
 			strings.TrimSpace(x.ParseAPI), x.ParseType, strings.TrimSpace(x.ParseExt),
 			strings.TrimSpace(x.ParseSign), strings.TrimSpace(x.ParseKey),
-			strings.TrimSpace(x.Ext), x.Script, normalizeLang(x.Lang), x.ID)
+			strings.TrimSpace(x.Ext), x.Script, normalizeLang(x.Lang),
+			x.Source, x.SourceURL, x.SourcePath, x.SourceRef, x.ScriptSHA, x.UpdatedAt, x.ID)
 		return err
 	}
 	_, err := s.db.Exec(
 		`INSERT INTO sites(name,api,enabled,sort,created_at,kind,parse_api,parse_type,
-		 parse_ext,parse_sign,parse_key,ext,script,lang) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		 parse_ext,parse_sign,parse_key,ext,script,lang,source,source_url,source_path,source_ref,script_sha,updated_at)
+		 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		strings.TrimSpace(x.Name), strings.TrimSpace(x.API), en, x.Sort, now(), kind,
 		strings.TrimSpace(x.ParseAPI), x.ParseType, strings.TrimSpace(x.ParseExt),
 		strings.TrimSpace(x.ParseSign), strings.TrimSpace(x.ParseKey),
-		strings.TrimSpace(x.Ext), x.Script, normalizeLang(x.Lang))
+		strings.TrimSpace(x.Ext), x.Script, normalizeLang(x.Lang),
+		x.Source, x.SourceURL, x.SourcePath, x.SourceRef, x.ScriptSHA, x.UpdatedAt)
 	return err
 }
 

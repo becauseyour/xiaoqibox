@@ -28,6 +28,12 @@ func (s *Store) Migrate() error {
 	}
 	if err := s.addColumns("users", []struct{ name, def string }{
 		{"default_pwd", "INTEGER NOT NULL DEFAULT 0"},
+		{"last_login_location", "TEXT NOT NULL DEFAULT ''"},
+	}); err != nil {
+		return err
+	}
+	if err := s.addColumns("login_logs", []struct{ name, def string }{
+		{"location", "TEXT NOT NULL DEFAULT ''"},
 	}); err != nil {
 		return err
 	}

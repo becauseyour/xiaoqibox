@@ -808,3 +808,24 @@ h3 { font-size: 15px; }
   margin-left: auto; flex: none; padding: 4px 12px; border-radius: 6px;
   background: #ff9d3c; color: #3a1c05 !important; text-decoration: none !important;
 }
+
+/* 爬虫批量导入 */
+.import-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+.import-box {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 14px 16px; border: 1px solid var(--border, #303848);
+  border-radius: 10px; background: rgba(255, 255, 255, 0.02);
+}
+.import-box h3 { margin: 0; font-size: 14px; }
+.import-box p { margin: 0; flex: 1; }
+.import-box input[type="file"], .import-box input[type="url"] {
+  width: 100%; padding: 9px 10px; font-size: 13px;
+  border: 1px solid var(--border, #303848); border-radius: 8px;
+  background: var(--input-bg, #161b24); color: inherit;
+}
+.import-box .btn { align-self: flex-start; }
+.update-result { margin-top: 4px; }
+.update-result .tbl { margin-top: 8px; }
+@media (max-width: 640px) {
+  .import-grid { grid-template-columns: 1fr; }
+}

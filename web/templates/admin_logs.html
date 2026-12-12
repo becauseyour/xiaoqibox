@@ -3,18 +3,19 @@
 
 <section class="panel nopad">
 <table class="tbl">
-  <thead><tr><th>时间</th><th>用户</th><th>IP</th><th>结果</th><th>客户端</th></tr></thead>
+  <thead><tr><th>时间</th><th>用户</th><th>IP</th><th>归属地</th><th>结果</th><th>客户端</th></tr></thead>
   <tbody>
   {{range .Logs}}
     <tr>
       <td>{{fmtTime .CreatedAt}}</td>
       <td>{{defaultStr .Username "-"}}</td>
       <td class="mono">{{.IP}}</td>
+      <td class="small">{{defaultStr .Location "-"}}</td>
       <td>{{if .OK}}<span class="tag ok">成功</span>{{else}}<span class="tag bad">失败</span>{{end}}</td>
       <td class="muted ellipsis" title="{{.UA}}">{{truncate .UA 60}}</td>
     </tr>
   {{else}}
-    <tr><td colspan="5" class="muted">暂无日志</td></tr>
+    <tr><td colspan="6" class="muted">暂无日志</td></tr>
   {{end}}
   </tbody>
 </table>

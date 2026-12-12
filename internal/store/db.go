@@ -24,9 +24,10 @@ CREATE TABLE IF NOT EXISTS users (
   status        TEXT    NOT NULL DEFAULT 'active',
   invite_code   TEXT    NOT NULL DEFAULT '',
   created_at    INTEGER NOT NULL,
-  last_login_at INTEGER NOT NULL DEFAULT 0,
-  last_login_ip TEXT    NOT NULL DEFAULT '',
-  default_pwd   INTEGER NOT NULL DEFAULT 0
+  last_login_at     INTEGER NOT NULL DEFAULT 0,
+  last_login_ip     TEXT    NOT NULL DEFAULT '',
+  last_login_location TEXT  NOT NULL DEFAULT '',
+  default_pwd       INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS invites (
@@ -107,6 +108,7 @@ CREATE TABLE IF NOT EXISTS login_logs (
   user_id    INTEGER NOT NULL DEFAULT 0,
   username   TEXT    NOT NULL DEFAULT '',
   ip         TEXT    NOT NULL DEFAULT '',
+  location   TEXT    NOT NULL DEFAULT '',
   ua         TEXT    NOT NULL DEFAULT '',
   ok         INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL

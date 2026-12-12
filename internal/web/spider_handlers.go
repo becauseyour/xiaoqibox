@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/becauseyour/xiaoqibox/internal/spider"
 	"github.com/becauseyour/xiaoqibox/internal/store"
 	"github.com/becauseyour/xiaoqibox/internal/vod"
 )
@@ -26,12 +27,24 @@ func (s *Server) handleAdminSpiders(c *Ctx) {
 		notice = "已保存"
 	case "deleted":
 		notice = "已删除"
+	case "uploaded":
+		notice = fmt.Sprintf("上传完成：新增/更新 %s 个，跳过 %s 个", c.Query("added"), c.Query("skipped"))
+	case "github":
+		notice = fmt.Sprintf("GitHub 导入完成：新增 %s 个，更新 %s 个", c.Query("added"), c.Query("updated"))
 	}
 	switch c.Query("err") {
 	case "empty":
 		errMsg = "名称和脚本内容不能为空"
 	case "save":
 		errMsg = "保存失败，请检查脚本内容"
+	case "uploadfail":
+		errMsg = "上传失败：文件过大或格式错误（单个脚本≤2MB，整包≤20MB）"
+	case "nofile":
+		errMsg = "没有选择文件"
+	case "emptyrepo":
+		errMsg = "请输入 GitHub 仓库地址"
+	case "github":
+		errMsg = "GitHub 导入失败：" + c.Query("msg")
 	}
 	data := map[string]any{
 		"Spiders": list,
@@ -91,6 +104,21 @@ func (s *Server) handleAdminSpiderSave(c *Ctx) {
 		ParseAPI:  c.Form("parse_api"),
 		ParseSign: c.Form("parse_sign"),
 		ParseKey:  c.Form("parse_key"),
+	}
+	// 编辑时保留来源与版本信息，否则 GitHub 来源会因为一次手动编辑而丢失追踪。
+	if id > 0 {
+		if old, err := s.st.SiteByID(id); err == nil {
+			x.Source, x.SourceURL = old.Source, old.SourceURL
+			x.SourcePath, x.SourceRef = old.SourcePath, old.SourceRef
+			x.UpdatedAt, x.Sort = old.UpdatedAt, old.Sort
+			x.ScriptSHA = old.ScriptSHA
+			if old.Script != script {
+				x.ScriptSHA = spider.ContentSHA(script)
+			}
+		}
+	}
+	if x.ScriptSHA == "" {
+		x.ScriptSHA = spider.ContentSHA(script)
 	}
 	if err := s.st.SaveSite(x); err != nil {
 		http.Redirect(c.W, c.R, "/admin/spiders/edit?id="+fmt.Sprint(id)+"&err=save", http.StatusFound)

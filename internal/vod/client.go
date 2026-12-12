@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -56,11 +57,21 @@ type Page struct {
 type Client struct {
 	http *http.Client
 	ua   string
+
+	// 分类列表变动极少，缓存起来可让分类页少一半请求
+	catsMu sync.RWMutex
+	cats   map[string]catEntry
+}
+
+type catEntry struct {
+	items []Category
+	at    time.Time
 }
 
 // NewClient 创建客户端。
 func NewClient() *Client {
 	return &Client{
+		cats: map[string]catEntry{},
 		http: &http.Client{
 			Timeout: 15 * time.Second,
 			Transport: &http.Transport{
@@ -174,8 +185,16 @@ func baseOf(rawurl string) string {
 	return u.Scheme + "://" + u.Host
 }
 
-// Categories 拉取分类列表。
+// Categories 拉取分类列表（按接口缓存，分类很少变动，避免分类页每站多打一次接口）。
 func (c *Client) Categories(ctx context.Context, api string) ([]Category, error) {
+	c.catsMu.RLock()
+	if e, ok := c.cats[api]; ok && time.Since(e.at) < 30*time.Minute && len(e.items) > 0 {
+		out := append([]Category(nil), e.items...)
+		c.catsMu.RUnlock()
+		return out, nil
+	}
+	c.catsMu.RUnlock()
+
 	r, err := c.get(ctx, api, url.Values{"ac": {"list"}})
 	if err != nil {
 		return nil, err
@@ -183,6 +202,11 @@ func (c *Client) Categories(ctx context.Context, api string) ([]Category, error)
 	out := make([]Category, 0, len(r.Class))
 	for _, x := range r.Class {
 		out = append(out, Category{ID: numStr(x.TypeID), Name: x.TypeName})
+	}
+	if len(out) > 0 {
+		c.catsMu.Lock()
+		c.cats[api] = catEntry{items: append([]Category(nil), out...), at: time.Now()}
+		c.catsMu.Unlock()
 	}
 	return out, nil
 }

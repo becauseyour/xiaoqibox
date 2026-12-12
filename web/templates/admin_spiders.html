@@ -27,9 +27,27 @@
   </div>
 </section>
 
+<section class="panel">
+  <h2>批量导入</h2>
+  <div class="import-grid">
+    <form method="post" action="/admin/spiders/upload" enctype="multipart/form-data" class="import-box">
+      <h3>本地上传</h3>
+      <p class="muted small">选择多个 <code>.js</code> / <code>.py</code> 文件，单个≤2MB，整包≤20MB。同名脚本会被覆盖更新。</p>
+      <input type="file" name="files" accept=".js,.py" multiple required>
+      <button class="btn primary" type="submit">上传导入</button>
+    </form>
+    <form method="post" action="/admin/spiders/github-import" class="import-box">
+      <h3>GitHub 批量导入</h3>
+      <p class="muted small">支持仓库、目录、单文件、raw / jsdelivr 链接。自动跳过 SDK 文件，读取脚本里的 <code>@name</code> 作为名称。</p>
+      <input type="url" name="repo" placeholder="https://github.com/owner/repo/tree/main/js" required>
+      <button class="btn primary" type="submit">拉取并导入</button>
+    </form>
+  </div>
+</section>
+
 <section class="panel nopad">
 <table class="tbl">
-  <thead><tr><th>名称</th><th>语言</th><th>方法</th><th>状态</th><th class="right">操作</th></tr></thead>
+  <thead><tr><th>名称</th><th>语言</th><th>来源</th><th>方法</th><th>状态</th><th class="right">操作</th></tr></thead>
   <tbody>
   {{range .Spiders}}
     <tr>
@@ -37,8 +55,13 @@
       <td class="nowrap" style="width:80px">
         {{if eq .Lang "py"}}<span class="tag gold">Python</span>{{else}}<span class="tag gold">JS</span>{{end}}
       </td>
-      <td class="mono muted small" style="max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
-        {{.Ext}}
+      <td class="nowrap" style="width:90px">
+        {{if eq .Source "github"}}<span class="tag gold">GitHub</span>
+        {{else if eq .Source "upload"}}<span class="tag">上传</span>
+        {{else}}<span class="tag">手动</span>{{end}}
+      </td>
+      <td class="mono muted small" style="max-width:360px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+        {{if .SourcePath}}<span title="{{.SourceURL}}">{{.SourcePath}}</span>{{else}}{{.Ext}}{{end}}
       </td>
       <td class="nowrap" style="width:60px">{{if .Enabled}}<span class="tag ok">启用</span>{{else}}<span class="tag">停用</span>{{end}}</td>
       <td class="right nowrap" style="width:230px">
@@ -55,10 +78,21 @@
       </td>
     </tr>
   {{else}}
-    <tr><td colspan="5" class="muted">还没有爬虫。点右上角「新建爬虫」，模板里已经填好可运行的骨架代码。</td></tr>
+    <tr><td colspan="6" class="muted">还没有爬虫。可以新建、本地上传，或从 GitHub 批量导入。</td></tr>
   {{end}}
   </tbody>
 </table>
+</section>
+
+<section class="panel" id="update-panel">
+  <div class="spider-head">
+    <div>
+      <h2>检测更新</h2>
+      <p class="muted small">对 GitHub 来源的爬虫并发检查远程脚本指纹，发现变化后可一键更新到本地。</p>
+    </div>
+    <button class="btn primary" type="button" id="check-updates">检测更新</button>
+  </div>
+  <div id="update-result" class="update-result"><p class="muted small">点「检测更新」查看结果。</p></div>
 </section>
 
 <section class="panel">
@@ -81,4 +115,77 @@
     </tbody>
   </table>
 </section>
+
+<script>
+(function () {
+  var btn = document.getElementById('check-updates');
+  var box = document.getElementById('update-result');
+  if (!btn || !box) return;
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    });
+  }
+
+  btn.addEventListener('click', function () {
+    btn.disabled = true;
+    box.innerHTML = '<p class="muted small">正在并发检测…（最多约 55 秒）</p>';
+    fetch('/admin/spiders/check-updates', { method: 'POST' })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        var items = d.items || [];
+        if (!items.length) {
+          box.innerHTML = '<p class="muted small">没有配置 GitHub 来源的爬虫，或检测失败。</p>';
+          return;
+        }
+        var html = '<p class="muted small">已检测 ' + (d.checked || items.length) + ' 个 GitHub 爬虫。</p><table class="tbl"><thead><tr><th>爬虫</th><th>路径</th><th>结果</th><th class="right">操作</th></tr></thead><tbody>';
+        items.forEach(function (it) {
+          var status = it.error
+            ? '<span class="tag bad">检测失败：' + esc(it.error) + '</span>'
+            : (it.changed
+                ? '<span class="tag gold">有更新 ' + esc(it.size) + '</span>'
+                : '<span class="tag ok">已是最新</span>');
+          var action = (it.changed && !it.error)
+            ? '<button class="btn tiny primary apply-update" data-id="' + it.id + '">立即更新</button>'
+            : '';
+          html += '<tr><td><b>' + esc(it.name) + '</b></td><td class="mono small">' + esc(it.path) + '</td><td>' + status + '</td><td class="right">' + action + '</td></tr>';
+        });
+        html += '</tbody></table>';
+        box.innerHTML = html;
+      })
+      .catch(function (e) {
+        box.innerHTML = '<div class="alert err">请求失败：' + esc(e.message) + '</div>';
+      })
+      .then(function () { btn.disabled = false; });
+  });
+
+  box.addEventListener('click', function (e) {
+    var b = e.target.closest('.apply-update');
+    if (!b) return;
+    b.disabled = true;
+    var original = b.textContent;
+    b.textContent = '更新中…';
+    var fd = new FormData();
+    fd.append('id', b.dataset.id);
+    fetch('/admin/spiders/apply-update', { method: 'POST', body: fd })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (d.ok) {
+          b.textContent = '已更新';
+          b.className = 'btn tiny';
+        } else {
+          b.disabled = false;
+          b.textContent = original;
+          alert('更新失败：' + (d.msg || '未知错误'));
+        }
+      })
+      .catch(function (err) {
+        b.disabled = false;
+        b.textContent = original;
+        alert('请求失败：' + err.message);
+      });
+  });
+})();
+</script>
 {{end}}

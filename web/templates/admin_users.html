@@ -15,7 +15,7 @@
 <section class="panel nopad">
 <table class="tbl users">
   <thead>
-    <tr><th>ID</th><th>用户名</th><th>角色</th><th>状态</th><th>邀请码</th><th>注册时间</th><th>最后登录</th><th class="right">操作</th></tr>
+    <tr><th>ID</th><th>用户名</th><th>角色</th><th>状态</th><th>邀请码</th><th>注册时间</th><th>最后登录</th><th>登录 IP</th><th>归属地</th><th class="right">操作</th></tr>
   </thead>
   <tbody>
   {{range .Users}}
@@ -27,6 +27,8 @@
       <td class="mono muted">{{defaultStr .InviteCode "-"}}</td>
       <td>{{fmtDate .CreatedAt}}</td>
       <td>{{if .LastLoginAt}}{{fmtAgo .LastLoginAt}}{{else}}-{{end}}</td>
+      <td class="mono small">{{defaultStr .LastLoginIP "-"}}</td>
+      <td class="small">{{defaultStr .LastLoginLocation "-"}}</td>
       <td class="right nowrap">
         {{if ne .ID $.User.ID}}
         <form method="post" action="/admin/users/status" class="inline">

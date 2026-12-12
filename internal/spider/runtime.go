@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -22,6 +23,9 @@ const (
 
 // ErrNoRuntime 本机没有对应的解释器。
 var ErrNoRuntime = errors.New("运行环境不可用")
+
+// scriptSeq 并发调用时保证脚本文件唯一，避免多站聚合时互相覆盖。
+var scriptSeq uint64
 
 // Result 一次调用结果。
 type Result struct {
@@ -168,7 +172,12 @@ func (r *Runtime) Run(ctx context.Context, lang, script, method string, params, 
 	if lang == LangPY {
 		ext = ".py"
 	}
-	scriptPath := filepath.Join(r.dir, "scripts", "run"+ext)
+	// 每次调用写独立文件：多站并发时若共用 run.js，进程会互相覆盖脚本内容，
+	// 导致结果串台（这是并发提速前必须修的隐患）。
+	seq := atomic.AddUint64(&scriptSeq, 1)
+	scriptPath := filepath.Join(r.dir, "scripts",
+		fmt.Sprintf("run-%d-%d%s", os.Getpid(), seq, ext))
+	defer os.Remove(scriptPath) // 执行完即清理，避免数据卷里堆满临时脚本
 	if err := os.WriteFile(scriptPath, []byte(script), 0o644); err != nil {
 		return nil, fmt.Errorf("写入脚本失败: %w", err)
 	}

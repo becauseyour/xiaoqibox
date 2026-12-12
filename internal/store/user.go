@@ -1,10 +1,13 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/becauseyour/xiaoqibox/internal/ipgeo"
 )
 
 // 用户角色与状态
@@ -21,16 +24,17 @@ var ErrNotFound = errors.New("记录不存在")
 
 // User 用户。
 type User struct {
-	ID           int64
-	Username     string
-	PasswordHash string
-	Role         string
-	Status       string
-	InviteCode   string
-	CreatedAt    int64
-	LastLoginAt  int64
-	LastLoginIP  string
-	DefaultPwd   bool // 仍在用默认密码，登录后应提醒修改
+	ID                int64
+	Username          string
+	PasswordHash      string
+	Role              string
+	Status            string
+	InviteCode        string
+	CreatedAt         int64
+	LastLoginAt       int64
+	LastLoginIP       string
+	LastLoginLocation string // 最后登录 IP 的归属地
+	DefaultPwd        bool   // 仍在用默认密码，登录后应提醒修改
 }
 
 // IsAdmin 是否管理员。
@@ -60,7 +64,7 @@ func scanUser(row interface{ Scan(...any) error }) (*User, error) {
 	var u User
 	var def int
 	err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.Status,
-		&u.InviteCode, &u.CreatedAt, &u.LastLoginAt, &u.LastLoginIP, &def)
+		&u.InviteCode, &u.CreatedAt, &u.LastLoginAt, &u.LastLoginIP, &u.LastLoginLocation, &def)
 	u.DefaultPwd = def == 1
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -71,7 +75,7 @@ func scanUser(row interface{ Scan(...any) error }) (*User, error) {
 	return &u, nil
 }
 
-const userCols = `id,username,password_hash,role,status,invite_code,created_at,last_login_at,last_login_ip,default_pwd`
+const userCols = `id,username,password_hash,role,status,invite_code,created_at,last_login_at,last_login_ip,last_login_location,default_pwd`
 
 // UserByName 按用户名查。
 func (s *Store) UserByName(username string) (*User, error) {
@@ -150,9 +154,12 @@ func (s *Store) DeleteUser(id int64) error {
 	return tx.Commit()
 }
 
-// TouchLogin 记录登录成功。
+// TouchLogin 记录登录成功。归属地查询放在这里，调用方无需感知。
 func (s *Store) TouchLogin(id int64, ip string) error {
-	_, err := s.db.Exec(`UPDATE users SET last_login_at=?, last_login_ip=? WHERE id=?`, now(), ip, id)
+	loc := ipgeo.Lookup(context.Background(), ip)
+	_, err := s.db.Exec(
+		`UPDATE users SET last_login_at=?, last_login_ip=?, last_login_location=? WHERE id=?`,
+		now(), ip, loc, id)
 	return err
 }
 
@@ -176,9 +183,10 @@ func (s *Store) AddLoginLog(userID int64, username, ip, ua string, ok bool) erro
 	if ok {
 		v = 1
 	}
+	loc := ipgeo.Lookup(context.Background(), ip)
 	_, err := s.db.Exec(
-		`INSERT INTO login_logs(user_id,username,ip,ua,ok,created_at) VALUES(?,?,?,?,?,?)`,
-		userID, username, ip, ua, v, now())
+		`INSERT INTO login_logs(user_id,username,ip,location,ua,ok,created_at) VALUES(?,?,?,?,?,?,?)`,
+		userID, username, ip, loc, ua, v, now())
 	return err
 }
 
@@ -187,6 +195,7 @@ type LoginLog struct {
 	ID        int64
 	Username  string
 	IP        string
+	Location  string
 	UA        string
 	OK        bool
 	CreatedAt int64
@@ -198,7 +207,7 @@ func (s *Store) RecentLogs(limit int) ([]LoginLog, error) {
 		limit = 100
 	}
 	rows, err := s.db.Query(
-		`SELECT id,username,ip,ua,ok,created_at FROM login_logs ORDER BY id DESC LIMIT ?`, limit)
+		`SELECT id,username,ip,location,ua,ok,created_at FROM login_logs ORDER BY id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +216,7 @@ func (s *Store) RecentLogs(limit int) ([]LoginLog, error) {
 	for rows.Next() {
 		var l LoginLog
 		var ok int
-		if err := rows.Scan(&l.ID, &l.Username, &l.IP, &l.UA, &ok, &l.CreatedAt); err != nil {
+		if err := rows.Scan(&l.ID, &l.Username, &l.IP, &l.Location, &l.UA, &ok, &l.CreatedAt); err != nil {
 			return nil, err
 		}
 		l.OK = ok == 1

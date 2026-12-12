@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,11 +14,14 @@ import (
 )
 
 func (s *Server) handleHome(c *Ctx) {
-	ctx, cancel := context.WithTimeout(c.R.Context(), 13*time.Second)
-	defer cancel()
-
 	sites := s.siteRefs()
-	items := s.vods.Home(ctx, sites, 20)
+	fp := s.siteFingerprint()
+	items := s.result.load("home|"+fp, 50*time.Second, func() []vod.Result {
+		// 用背景上下文：并发合并请求时不受单个用户断线影响
+		ctx, cancel := context.WithTimeout(context.Background(), 13*time.Second)
+		defer cancel()
+		return s.vods.Home(ctx, sites, 20)
+	})
 
 	data := map[string]any{
 		"Items":        items,
@@ -35,9 +39,12 @@ func (s *Server) handleSearch(c *Ctx) {
 		s.render(c, "search", data)
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.R.Context(), 14*time.Second)
-	defer cancel()
-	data["Items"] = s.vods.Search(ctx, s.siteRefs(), wd)
+	fp := s.siteFingerprint()
+	data["Items"] = s.result.load("search|"+fp+"|"+wd, 25*time.Second, func() []vod.Result {
+		ctx, cancel := context.WithTimeout(context.Background(), 14*time.Second)
+		defer cancel()
+		return s.vods.Search(ctx, s.siteRefs(), wd)
+	})
 	s.render(c, "search", data)
 }
 
@@ -47,15 +54,18 @@ func (s *Server) handleCategory(c *Ctx) {
 	if n, err := strconv.Atoi(c.Query("page")); err == nil && n > 0 && n < 200 {
 		page = n
 	}
-	ctx, cancel := context.WithTimeout(c.R.Context(), 16*time.Second)
-	defer cancel()
-
+	fp := s.siteFingerprint()
 	data := map[string]any{
 		"Cat":        cat,
 		"Page":       page,
 		"Categories": vod.Categories,
 	}
-	data["Items"] = s.vods.Category(ctx, s.siteRefs(), cat, page)
+	key := fmt.Sprintf("cat|%s|%s|%d", fp, cat, page)
+	data["Items"] = s.result.load(key, 45*time.Second, func() []vod.Result {
+		ctx, cancel := context.WithTimeout(context.Background(), 16*time.Second)
+		defer cancel()
+		return s.vods.Category(ctx, s.siteRefs(), cat, page)
+	})
 	s.render(c, "search", data)
 }
 

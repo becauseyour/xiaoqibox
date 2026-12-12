@@ -34,20 +34,63 @@ func NewAggregator() *Aggregator { return &Aggregator{Client: NewClient()} }
 // perSiteTimeout 单个站点的最长等待时间。慢站不能拖累整体。
 const perSiteTimeout = 6 * time.Second
 
+// softWait 首个站点返回后，再给其他站点的最多等待时间。
+// 这是"用户端提速"的关键：不再傻等最慢的站点，首个结果到达后短暂汇聚即可出页。
+const softWait = 1400 * time.Millisecond
+
 type siteItem struct {
 	idx int
 	res []Result
 }
 
-// collect 收集所有站点结果；ctx 到期时返回已经拿到的部分，不等慢站。
-func collect(ctx context.Context, ch <-chan siteItem, n int) [][]Result {
+// collect 收集各站结果。
+// soft>0：拿到首份结果后只再等 soft 时长，随后用已到结果立即返回（用户请求模式）。
+// soft==0：等到全部站点返回或 ctx 结束（后台预热模式，结果最全）。
+func collect(ctx context.Context, ch <-chan siteItem, n int, soft time.Duration) [][]Result {
 	buckets := make([][]Result, n)
+	if n == 0 {
+		return buckets
+	}
 	got := 0
+	// 先等第一份结果（或一个都没有但上下文结束）
+	select {
+	case it := <-ch:
+		buckets[it.idx] = it.res
+		got++
+	case <-ctx.Done():
+		return buckets
+	}
+	// 完整模式：等满
+	if soft <= 0 {
+		for got < n {
+			select {
+			case it := <-ch:
+				buckets[it.idx] = it.res
+				got++
+			case <-ctx.Done():
+				return buckets
+			}
+		}
+		return buckets
+	}
+	// 快速模式：软超时后把已经到达的一并收走，立刻返回
+	timer := time.NewTimer(soft)
+	defer timer.Stop()
 	for got < n {
 		select {
 		case it := <-ch:
 			buckets[it.idx] = it.res
 			got++
+		case <-timer.C:
+			for {
+				select {
+				case it := <-ch:
+					buckets[it.idx] = it.res
+					got++
+				default:
+					return buckets
+				}
+			}
 		case <-ctx.Done():
 			return buckets
 		}
@@ -74,6 +117,15 @@ func merge(buckets [][]Result) []Result {
 
 // Search 并发搜索全部站点，按影片名去重。
 func (a *Aggregator) Search(ctx context.Context, sites []SiteRef, wd string) []Result {
+	return a.search(ctx, sites, wd, softWait)
+}
+
+// SearchFull 完整模式搜索（等所有站点），供后台预热缓存使用。
+func (a *Aggregator) SearchFull(ctx context.Context, sites []SiteRef, wd string) []Result {
+	return a.search(ctx, sites, wd, 0)
+}
+
+func (a *Aggregator) search(ctx context.Context, sites []SiteRef, wd string, soft time.Duration) []Result {
 	ch := make(chan siteItem, len(sites))
 	var wg sync.WaitGroup
 	for i, s := range sites {
@@ -104,11 +156,20 @@ func (a *Aggregator) Search(ctx context.Context, sites []SiteRef, wd string) []R
 		}(i, s)
 	}
 	go func() { wg.Wait(); close(ch) }()
-	return merge(collect(ctx, ch, len(sites)))
+	return merge(collect(ctx, ch, len(sites), soft))
 }
 
 // Home 并发拉取各站首页第一页。
 func (a *Aggregator) Home(ctx context.Context, sites []SiteRef, perSite int) []Result {
+	return a.home(ctx, sites, perSite, softWait)
+}
+
+// HomeFull 完整模式拉取首页（等所有站点），供后台预热缓存使用。
+func (a *Aggregator) HomeFull(ctx context.Context, sites []SiteRef, perSite int) []Result {
+	return a.home(ctx, sites, perSite, 0)
+}
+
+func (a *Aggregator) home(ctx context.Context, sites []SiteRef, perSite int, soft time.Duration) []Result {
 	if perSite <= 0 || perSite > 30 {
 		perSite = 18
 	}
@@ -149,11 +210,20 @@ func (a *Aggregator) Home(ctx context.Context, sites []SiteRef, perSite int) []R
 		}(i, s)
 	}
 	go func() { wg.Wait(); close(ch) }()
-	return merge(collect(ctx, ch, len(sites)))
+	return merge(collect(ctx, ch, len(sites), soft))
 }
 
 // Category 拉取各站某分类的列表。
 func (a *Aggregator) Category(ctx context.Context, sites []SiteRef, cat string, page int) []Result {
+	return a.category(ctx, sites, cat, page, softWait)
+}
+
+// CategoryFull 完整模式拉取分类，供后台预热使用。
+func (a *Aggregator) CategoryFull(ctx context.Context, sites []SiteRef, cat string, page int) []Result {
+	return a.category(ctx, sites, cat, page, 0)
+}
+
+func (a *Aggregator) category(ctx context.Context, sites []SiteRef, cat string, page int, soft time.Duration) []Result {
 	ch := make(chan siteItem, len(sites))
 	var wg sync.WaitGroup
 	for i, s := range sites {
@@ -206,7 +276,7 @@ func (a *Aggregator) Category(ctx context.Context, sites []SiteRef, cat string, 
 		}(i, s)
 	}
 	go func() { wg.Wait(); close(ch) }()
-	buckets := collect(ctx, ch, len(sites))
+	buckets := collect(ctx, ch, len(sites), soft)
 	var out []Result
 	for _, b := range buckets {
 		out = append(out, b...)

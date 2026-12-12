@@ -137,6 +137,8 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	liveMgr.Run(ctx, nil)
+	// 后台预热首页与分类缓存：用户打开页面时直接读缓存，不再被慢站拖住。
+	srv.StartCacheWarmer(ctx)
 
 	httpSrv := &http.Server{
 		Addr:              ":" + cfg.Port,

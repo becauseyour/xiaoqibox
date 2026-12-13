@@ -170,3 +170,142 @@ func TestSeedKeepsExistingBuiltin(t *testing.T) {
 		t.Fatalf("老库被重复播种: %+v", list)
 	}
 }
+
+// TestUpdateLiveSource 管理端改名称与地址（内置源也能改）。
+func TestUpdateLiveSource(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	if err := st.AddLiveSource("老名字", "https://x/old.m3u", "", true, 0); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := st.ListLiveSources(false)
+	id := list[0].ID
+
+	if err := st.UpdateLiveSource(id, "  新名字  ", "  https://x/new.m3u  "); err != nil {
+		t.Fatalf("改名失败: %v", err)
+	}
+	got, err := st.LiveSourceByID(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Name != "新名字" || got.URL != "https://x/new.m3u" {
+		t.Fatalf("改名/改地址未生效: %+v", got)
+	}
+	if got.URLChangedAt <= 0 {
+		t.Fatal("改地址应记录 url_changed_at，否则新地址会被骤减保护拦住")
+	}
+	changedAt := got.URLChangedAt
+
+	// 只改名不动地址：url_changed_at 不能变，否则会误判成换了源
+	if err := st.UpdateLiveSource(id, "再改个名", "https://x/new.m3u"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = st.LiveSourceByID(id)
+	if got.Name != "再改个名" {
+		t.Fatalf("改名未生效: %+v", got)
+	}
+	if got.URLChangedAt != changedAt {
+		t.Fatalf("只改名不该动 url_changed_at: %d -> %d", changedAt, got.URLChangedAt)
+	}
+
+	// 其它属性不该被这次修改动到
+	if !got.Enabled || got.Builtin || got.IntervalMin != 0 {
+		t.Fatalf("改名称/地址影响了其它字段: %+v", got)
+	}
+
+	// 空值必须拒绝，否则会留下一条不可用的源
+	if err := st.UpdateLiveSource(id, "  ", "https://x/new.m3u"); err == nil {
+		t.Fatal("空名称应被拒绝")
+	}
+	if err := st.UpdateLiveSource(id, "名字", ""); err == nil {
+		t.Fatal("空地址应被拒绝")
+	}
+	// 不存在的 ID
+	if err := st.UpdateLiveSource(99999, "名字", "https://x/a.m3u"); err == nil {
+		t.Fatal("不存在的源应报错")
+	}
+}
+
+// TestUpgradeDefaultLiveSources 老库升级内置源：
+//   - 仍是旧默认地址的，换成新默认地址；
+//   - 手动改过的地址不动；
+//   - 删掉的内置源不会复活。
+func TestUpgradeDefaultLiveSources(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.SeedLiveSources(); err != nil {
+		t.Fatal(err)
+	}
+
+	list, _ := st.ListLiveSources(false)
+	if len(list) != len(DefaultLiveSources) {
+		t.Fatalf("内置源数量不对: %d", len(list))
+	}
+	if list[0].URL != DefaultLiveSources[0] {
+		t.Fatalf("新库未播种新默认地址: %s", list[0].URL)
+	}
+
+	// 模拟老库：地址退回旧默认值，其中第 2 条被管理员手动改成了自建地址
+	old := []string{
+		legacyDefaultLiveSources[0],
+		"https://my-own/live.m3u",
+		legacyDefaultLiveSources[2],
+	}
+	for i, u := range old {
+		if _, err := st.db.Exec(`UPDATE live_sources SET url=? WHERE id=?`, u, list[i].ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 再跑一次（进程重启）
+	if err := st.SeedLiveSources(); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := st.ListLiveSources(false)
+	if len(got) != 3 {
+		t.Fatalf("升级后数量变了: %d", len(got))
+	}
+	if got[0].URL != DefaultLiveSources[0] {
+		t.Errorf("第 1 条未升级: %s", got[0].URL)
+	}
+	if got[0].URLChangedAt <= 0 || got[2].URLChangedAt <= 0 {
+		t.Errorf("升级内置源地址应记录变更时间，否则新源会沿用旧缓存: %+v", got)
+	}
+	if got[1].URL != "https://my-own/live.m3u" {
+		t.Errorf("手动改过的地址被覆盖: %s", got[1].URL)
+	}
+	if got[2].URL != DefaultLiveSources[2] {
+		t.Errorf("第 3 条未升级: %s", got[2].URL)
+	}
+
+	// 前两条仍指向旧地址时，删掉第 3 条，重启后不应复活
+	if _, err := st.db.Exec(`UPDATE live_sources SET url=? WHERE id=?`, legacyDefaultLiveSources[0], got[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteLiveSource(got[2].ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SeedLiveSources(); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := st.ListLiveSources(false)
+	if len(after) != 2 {
+		t.Fatalf("删除的内置源被复活了: %d 条", len(after))
+	}
+
+	// 幂等：连续跑多次结果不变
+	if err := st.SeedLiveSources(); err != nil {
+		t.Fatal(err)
+	}
+	again, _ := st.ListLiveSources(false)
+	if len(again) != 2 {
+		t.Fatalf("重复升级改变了数量: %d", len(again))
+	}
+}

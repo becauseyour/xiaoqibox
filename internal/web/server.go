@@ -228,6 +228,8 @@ func (s *Server) Handler() http.Handler {
 		{method: "POST", pattern: "/admin/spiders/test", h: s.handleAdminSpiderTest, auth: true, admin: true},
 		{method: "POST", pattern: "/admin/spiders/upload", h: s.handleAdminSpiderUpload, auth: true, admin: true},
 		{method: "POST", pattern: "/admin/spiders/github-import", h: s.handleAdminSpiderGithubImport, auth: true, admin: true},
+		{method: "GET", pattern: "/admin/spiders/github-browse", h: s.handleAdminSpiderGithubBrowse, auth: true, admin: true},
+		{method: "POST", pattern: "/admin/spiders/github-import-selected", h: s.handleAdminSpiderGithubImportSelected, auth: true, admin: true},
 		{method: "POST", pattern: "/admin/spiders/check-updates", h: s.handleAdminSpiderCheckUpdates, auth: true, admin: true},
 		{method: "POST", pattern: "/admin/spiders/apply-update", h: s.handleAdminSpiderApplyUpdate, auth: true, admin: true},
 		{method: "GET", pattern: "/admin/sites/parse-test", h: s.handleAdminParseTest, auth: true, admin: true},

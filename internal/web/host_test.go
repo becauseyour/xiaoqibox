@@ -53,3 +53,52 @@ func TestPublicBaseManualWins(t *testing.T) {
 		t.Fatalf("手动配置应优先: %s", got)
 	}
 }
+
+// TestObserveHostIgnoresHealthCheck 健康检查请求不能参与订阅基址校准。
+//
+// 编排系统、负载均衡、监控探针都拿容器 IP 或 service 名来探 /health，
+// 一旦被采纳，PublicBase() 写出去的订阅链接就会指向内网，电视端直接拉不到。
+func TestObserveHostIgnoresHealthCheck(t *testing.T) {
+	s := newTestServer()
+	// 先让一次正常访问把地址校准好
+	good := httptest.NewRequest("GET", "http://139.224.57.86:65333/me", nil)
+	good.Host = "139.224.57.86:65333"
+	s.observeHost(good)
+
+	// 再来一次探活，带一个不带点的内网主机名
+	probe := httptest.NewRequest("GET", "http://app:7812/health", nil)
+	probe.Host = "app:7812"
+	s.observeHost(probe)
+
+	if got := s.PublicBase(); got != "http://139.224.57.86:65333" {
+		t.Fatalf("健康检查污染了订阅基址: %s", got)
+	}
+}
+
+// TestObserveHostIgnoresClusterNames 集群内的主机名不能覆盖已校准的对外地址。
+//
+// Docker 的 service 名、K8s 的 Pod 名都可能带点（pod-7d9f.app.svc），
+// 光看「有没有点」判不出公网还是内网。一旦被采纳，订阅链接会全部指向集群内部，
+// 电视端拉订阅直接失败。
+func TestObserveHostIgnoresClusterNames(t *testing.T) {
+	bad := []string{
+		"xiaoqibox.default.svc.cluster.local",
+		"pod-7d9f.app.svc",
+		"svc.internal:8080",
+		"nas.local",
+		"box.lan:9000",
+	}
+	for _, h := range bad {
+		s := newTestServer()
+		good := httptest.NewRequest("GET", "http://139.224.57.86:65333/me", nil)
+		good.Host = "139.224.57.86:65333"
+		s.observeHost(good)
+
+		r := httptest.NewRequest("GET", "http://"+h+"/me", nil)
+		r.Host = h
+		s.observeHost(r)
+		if got := s.PublicBase(); got != "http://139.224.57.86:65333" {
+			t.Errorf("%s 污染了订阅基址: %s", h, got)
+		}
+	}
+}

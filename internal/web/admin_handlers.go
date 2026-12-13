@@ -533,6 +533,9 @@ func (s *Server) handleAdminLiveEdit(c *Ctx) {
 	// 白等一个周期。测速不在这条路径上——只换了地址的源，测速反倒不该跑：
 	// 上一轮测速的结果是旧线路的，新线路全被当成不可播剔掉就白换了。
 	go func() {
+		// 只改了名字时，已发布数据里还挂着旧名字的分组，先原地重排一次；
+		// 不做这一步，/live/{id}.m3u 要等到下次同步才有内容。
+		s.live.Reconcile()
 		_ = s.live.SyncOrRetry(contextBackground())
 	}()
 	http.Redirect(c.W, c.R, "/admin/live?ok=edited", http.StatusFound)
@@ -553,12 +556,24 @@ func (s *Server) handleAdminLiveToggle(c *Ctx) {
 	id := parseID(c.Form("id"))
 	on := c.Form("enabled") == "1"
 	_ = s.st.SetLiveSourceEnabled(id, on)
+	// 立刻把已发布的数据裁一遍：停用后 /live/{id}.m3u 还能拿到这个源的频道，
+	// 而 PlaylistOf 在源没有数据时会退回全量，客户端看到的是别的源的列表。
+	go func() {
+		s.live.Reconcile()
+		// 重新启用时缓存已被裁掉，且这个源上一次的拉取时间还留着，
+		// 不主动拉一次就要等一整个更新周期（默认 24 小时）才有内容。
+		if on {
+			_ = s.live.SyncOrRetry(contextBackground())
+		}
+	}()
 	http.Redirect(c.W, c.R, "/admin/live", http.StatusFound)
 }
 
 func (s *Server) handleAdminLiveDelete(c *Ctx) {
 	id := parseID(c.Form("id"))
 	_ = s.st.DeleteLiveSource(id)
+	// 删掉的源必须马上从已发布数据里消失，理由同上面的「停用」
+	go s.live.Reconcile()
 	http.Redirect(c.W, c.R, "/admin/live", http.StatusFound)
 }
 

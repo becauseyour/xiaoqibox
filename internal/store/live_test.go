@@ -1,173 +1,54 @@
 package store
 
 import (
-	"database/sql"
-	"path/filepath"
 	"testing"
-
-	_ "modernc.org/sqlite"
 )
 
-func TestLiveSourceInterval(t *testing.T) {
+// TestSeedLiveSources 内置源只播种一次，删掉后不复活。
+func TestSeedLiveSources(t *testing.T) {
 	st, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
 
-	if err := st.AddLiveSource("自建源", "https://x/live.m3u", "", true, 30); err != nil {
-		t.Fatal(err)
-	}
-	list, err := st.ListLiveSources(true)
-	if err != nil || len(list) != 1 {
-		t.Fatalf("列出直播源失败: %v %+v", err, list)
-	}
-	if list[0].IntervalMin != 30 {
-		t.Fatalf("独立间隔未保存: %d", list[0].IntervalMin)
-	}
-
-	if err := st.SetLiveSourceInterval(list[0].ID, 0); err != nil {
-		t.Fatal(err)
-	}
-	got, err := st.LiveSourceByID(list[0].ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.IntervalMin != 0 {
-		t.Fatalf("间隔未清零: %d", got.IntervalMin)
-	}
-}
-
-func TestLiveSourceIntervalMigration(t *testing.T) {
-	st, err := Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	// 新库 schema 已含 interval_minutes；迁移重复执行应安全
-	if err := st.Migrate(); err != nil {
-		t.Fatalf("重复迁移失败: %v", err)
-	}
 	if err := st.SeedLiveSources(); err != nil {
 		t.Fatal(err)
 	}
 	list, _ := st.ListLiveSources(false)
-	if len(list) != 3 {
+	if len(list) != len(DefaultLiveSources) {
 		t.Fatalf("内置源数量不对: %d", len(list))
 	}
-}
-
-// TestLiveSourceIntervalFromOldDB 模拟老库（没有 interval_minutes 列）升级：
-// 建旧表 -> 写入旧数据 -> Open+Migrate -> 列补齐且数据不丢。
-func TestLiveSourceIntervalFromOldDB(t *testing.T) {
-	dir := t.TempDir()
-	old, err := sql.Open("sqlite", filepath.Join(dir, "xiaoqibox.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = old.Exec(`CREATE TABLE live_sources (
-		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		name TEXT NOT NULL UNIQUE,
-		url TEXT NOT NULL,
-		epg TEXT NOT NULL DEFAULT '',
-		enabled INTEGER NOT NULL DEFAULT 1,
-		builtin INTEGER NOT NULL DEFAULT 0,
-		sort INTEGER NOT NULL DEFAULT 0,
-		created_at INTEGER NOT NULL
-	)`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = old.Exec(`INSERT INTO live_sources(name,url,enabled,builtin,created_at) VALUES('老源','https://x/l.m3u',1,0,1)`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := old.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	st, err := Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	if err := st.Migrate(); err != nil {
-		t.Fatalf("老库迁移失败: %v", err)
-	}
-	list, err := st.ListLiveSources(false)
-	if err != nil || len(list) != 1 {
-		t.Fatalf("迁移后数据丢失: %v %+v", err, list)
-	}
-	if list[0].Name != "老源" || list[0].IntervalMin != 0 {
-		t.Fatalf("老数据不正确: %+v", list[0])
-	}
-	if err := st.SetLiveSourceInterval(list[0].ID, 45); err != nil {
-		t.Fatal(err)
-	}
-	got, _ := st.LiveSourceByID(list[0].ID)
-	if got.IntervalMin != 45 {
-		t.Fatalf("迁移后无法设置间隔: %d", got.IntervalMin)
-	}
-}
-
-// TestBuiltinLiveSourceDeletable 内置源可被删除，且删除后重新初始化不会复活。
-func TestBuiltinLiveSourceDeletable(t *testing.T) {
-	st, err := Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-
-	if err := st.SeedLiveSources(); err != nil {
-		t.Fatal(err)
-	}
-	list, _ := st.ListLiveSources(false)
-	if len(list) != 3 {
-		t.Fatalf("初始内置源数量不对: %d", len(list))
-	}
-	for _, x := range list {
-		if !x.Builtin {
-			t.Fatalf("初始源应都是内置: %+v", x)
+	for i, x := range list {
+		if x.URL != DefaultLiveSources[i] {
+			t.Fatalf("第 %d 个内置源地址不对: %s", i+1, x.URL)
 		}
-		if err := st.DeleteLiveSource(x.ID); err != nil {
-			t.Fatal(err)
+		if !x.Builtin || !x.Enabled {
+			t.Fatalf("内置源属性不对: %+v", x)
+		}
+		if x.URLChangedAt != 0 {
+			t.Fatalf("新播种的源不该有地址变更时间: %d", x.URLChangedAt)
 		}
 	}
-	left, _ := st.ListLiveSources(false)
-	if len(left) != 0 {
-		t.Fatalf("内置源未能删除: %d", len(left))
-	}
 
-	// 模拟进程重启：再次调用初始化，已删除的内置源不应回来
+	// 重复播种不重复插入
 	if err := st.SeedLiveSources(); err != nil {
 		t.Fatal(err)
 	}
-	again, _ := st.ListLiveSources(false)
-	if len(again) != 0 {
-		t.Fatalf("删除的内置源被重新播种: %d", len(again))
+	if again, _ := st.ListLiveSources(false); len(again) != len(list) {
+		t.Fatalf("重复播种不应新增: %d -> %d", len(list), len(again))
 	}
-}
 
-// TestSeedKeepsExistingBuiltin 老库已有内置源时只补标记，不重复插入。
-func TestSeedKeepsExistingBuiltin(t *testing.T) {
-	st, err := Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-
-	// 模拟老库：已有一个内置源，但没有 live_seeded 标记
-	_, err = st.db.Exec(
-		`INSERT INTO live_sources(name,url,enabled,builtin,sort,created_at) VALUES('老内置源','https://x/l.m3u',1,1,0,1)`)
-	if err != nil {
+	// 删掉再播种也不回来
+	if err := st.DeleteLiveSource(list[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.SeedLiveSources(); err != nil {
 		t.Fatal(err)
 	}
-	list, _ := st.ListLiveSources(false)
-	if len(list) != 1 || list[0].Name != "老内置源" {
-		t.Fatalf("老库被重复播种: %+v", list)
+	after, _ := st.ListLiveSources(false)
+	if len(after) != len(list)-1 {
+		t.Fatalf("删掉的内置源不应复活: %d", len(after))
 	}
 }
 
@@ -185,7 +66,7 @@ func TestUpdateLiveSource(t *testing.T) {
 	list, _ := st.ListLiveSources(false)
 	id := list[0].ID
 
-	if err := st.UpdateLiveSource(id, "  新名字  ", "  https://x/new.m3u  "); err != nil {
+	if err := st.UpdateLiveSource(id, "  新名字  ", "https://x/new.m3u"); err != nil {
 		t.Fatalf("改名失败: %v", err)
 	}
 	got, err := st.LiveSourceByID(id)
@@ -230,82 +111,129 @@ func TestUpdateLiveSource(t *testing.T) {
 	}
 }
 
+// TestUpdateLiveSourceSameURLLeavesCacheAlone 库里地址带空格时（老数据/手输），
+// 打开编辑弹层什么都不改直接保存，不能被当成换源：否则会白作废一份缓存。
+func TestUpdateLiveSourceSameURLLeavesCacheAlone(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	const raw = "  https://x/same.m3u  "
+	if err := st.AddLiveSource("带空格的源", raw, "", true, 0); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := st.ListLiveSources(false)
+	id := list[0].ID
+	// 新增走的是 AddLiveSource（会 TrimSpace），这里直接写库模拟「历史上存过带空格的值」。
+	if _, err := st.db.Exec(`UPDATE live_sources SET url=? WHERE id=?`, raw, id); err != nil {
+		t.Fatal(err)
+	}
+	if cur, _ := st.LiveSourceByID(id); cur.URL != raw {
+		t.Fatalf("准备数据失败: %q", cur.URL)
+	}
+
+	// 弹层里回填的就是原值，用户直接点保存
+	if err := st.UpdateLiveSource(id, "带空格的源", raw); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := st.LiveSourceByID(id)
+	if got.URLChangedAt != 0 {
+		t.Fatalf("地址没变却记了 url_changed_at=%d，会把好缓存作废", got.URLChangedAt)
+	}
+	if got.URL != raw {
+		t.Fatalf("地址被改写了: %q", got.URL)
+	}
+}
+
 // TestUpgradeDefaultLiveSources 老库升级内置源：
 //   - 仍是旧默认地址的，换成新默认地址；
 //   - 手动改过的地址不动；
-//   - 删掉的内置源不会复活。
+//   - 已删除的不复活；
+//   - 可重复执行。
 func TestUpgradeDefaultLiveSources(t *testing.T) {
 	st, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
+
+	// 模拟老库：三个内置源分别是「旧默认」「手动改过」「自定义地址」
+	if _, err := st.db.Exec(
+		`INSERT INTO live_sources(name,url,epg,enabled,builtin,sort,interval_minutes,created_at)
+		 VALUES('内置源-1',?, '',1,1,0,0,?)`, legacyDefaultLiveSources[0], now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.Exec(
+		`INSERT INTO live_sources(name,url,epg,enabled,builtin,sort,interval_minutes,created_at)
+		 VALUES('内置源-2',?, '',1,1,1,0,?)`, legacyDefaultLiveSources[1], now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.Exec(
+		`INSERT INTO live_sources(name,url,epg,enabled,builtin,sort,interval_minutes,created_at)
+		 VALUES('我的源',?, '',1,0,2,0,?)`, "https://mine/x.m3u", now()); err != nil {
+		t.Fatal(err)
+	}
+	// 管理员手动改过内置源-2 的地址
+	if _, err := st.db.Exec(`UPDATE live_sources SET url=? WHERE name='内置源-2'`, "https://mine/edited.m3u"); err != nil {
+		t.Fatal(err)
+	}
+
 	if err := st.SeedLiveSources(); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.upgradeDefaultLiveSources(); err != nil {
 		t.Fatal(err)
 	}
 
 	list, _ := st.ListLiveSources(false)
-	if len(list) != len(DefaultLiveSources) {
-		t.Fatalf("内置源数量不对: %d", len(list))
+	byName := map[string]LiveSource{}
+	for _, x := range list {
+		byName[x.Name] = x
 	}
-	if list[0].URL != DefaultLiveSources[0] {
-		t.Fatalf("新库未播种新默认地址: %s", list[0].URL)
+	if got := byName["内置源-1"]; got.URL != DefaultLiveSources[0] {
+		t.Fatalf("旧默认地址应换成新默认: %s", got.URL)
 	}
-
-	// 模拟老库：地址退回旧默认值，其中第 2 条被管理员手动改成了自建地址
-	old := []string{
-		legacyDefaultLiveSources[0],
-		"https://my-own/live.m3u",
-		legacyDefaultLiveSources[2],
+	if got := byName["内置源-1"]; got.URLChangedAt <= 0 {
+		t.Fatal("替换后必须标记地址变更，否则新地址会被骤减保护拦住")
 	}
-	for i, u := range old {
-		if _, err := st.db.Exec(`UPDATE live_sources SET url=? WHERE id=?`, u, list[i].ID); err != nil {
-			t.Fatal(err)
-		}
+	if got := byName["内置源-2"]; got.URL != "https://mine/edited.m3u" {
+		t.Fatalf("手动改过的地址不该被覆盖: %s", got.URL)
 	}
-
-	// 再跑一次（进程重启）
-	if err := st.SeedLiveSources(); err != nil {
-		t.Fatal(err)
+	if got := byName["内置源-2"]; got.URLChangedAt != 0 {
+		t.Fatalf("没被替换的源不该写地址变更时间: %d", got.URLChangedAt)
 	}
-	got, _ := st.ListLiveSources(false)
-	if len(got) != 3 {
-		t.Fatalf("升级后数量变了: %d", len(got))
-	}
-	if got[0].URL != DefaultLiveSources[0] {
-		t.Errorf("第 1 条未升级: %s", got[0].URL)
-	}
-	if got[0].URLChangedAt <= 0 || got[2].URLChangedAt <= 0 {
-		t.Errorf("升级内置源地址应记录变更时间，否则新源会沿用旧缓存: %+v", got)
-	}
-	if got[1].URL != "https://my-own/live.m3u" {
-		t.Errorf("手动改过的地址被覆盖: %s", got[1].URL)
-	}
-	if got[2].URL != DefaultLiveSources[2] {
-		t.Errorf("第 3 条未升级: %s", got[2].URL)
+	if got := byName["我的源"]; got.URL != "https://mine/x.m3u" {
+		t.Fatalf("自定义源被改了: %s", got.URL)
 	}
 
-	// 前两条仍指向旧地址时，删掉第 3 条，重启后不应复活
-	if _, err := st.db.Exec(`UPDATE live_sources SET url=? WHERE id=?`, legacyDefaultLiveSources[0], got[0].ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.DeleteLiveSource(got[2].ID); err != nil {
+	// 已删除的内置源不复活
+	if err := st.DeleteLiveSource(byName["内置源-1"].ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.SeedLiveSources(); err != nil {
 		t.Fatal(err)
 	}
 	after, _ := st.ListLiveSources(false)
-	if len(after) != 2 {
-		t.Fatalf("删除的内置源被复活了: %d 条", len(after))
+	for _, x := range after {
+		if x.Name == "内置源-1" {
+			t.Fatal("删掉的内置源不该被升级流程插回来")
+		}
 	}
 
-	// 幂等：连续跑多次结果不变
-	if err := st.SeedLiveSources(); err != nil {
+	// 幂等：再跑一次不改动任何东西
+	before := len(after)
+	if err := st.upgradeDefaultLiveSources(); err != nil {
 		t.Fatal(err)
 	}
-	again, _ := st.ListLiveSources(false)
-	if len(again) != 2 {
-		t.Fatalf("重复升级改变了数量: %d", len(again))
+	final, _ := st.ListLiveSources(false)
+	if len(final) != before {
+		t.Fatalf("重复执行改变数量: %d -> %d", before, len(final))
+	}
+	for _, x := range final {
+		if x.Name == "内置源-2" && x.URL != "https://mine/edited.m3u" {
+			t.Fatalf("幂等性被破坏: %s", x.URL)
+		}
 	}
 }

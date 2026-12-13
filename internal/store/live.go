@@ -174,14 +174,18 @@ func (s *Store) AddLiveSource(name, url, epg string, enabled bool, intervalMin i
 // 从而丢掉旧数据，避免新地址被「数量骤减」保护误判为源站异常。只改名字不动它。
 func (s *Store) UpdateLiveSource(id int64, name, url string) error {
 	name = strings.TrimSpace(name)
-	url = strings.TrimSpace(url)
-	if id <= 0 || name == "" || url == "" {
+	if id <= 0 || name == "" || strings.TrimSpace(url) == "" {
 		return ErrNotFound
 	}
 	cur, err := s.LiveSourceByID(id)
 	if err != nil {
 		return err
 	}
+	// 地址必须原样落库、原样比较。以前这里对输入做了 TrimSpace：
+	// 库里存的是 " https://a.m3u"（带空格，手输或含空格的复制粘贴常见）
+	// 时，用户打开编辑弹层、什么都不改直接保存，也会因为 "https://a.m3u" != 原值
+	// 被判定成换源，白白作废一份好缓存并触发一次全量拉取。
+	// 真正的空地址由上面的 TrimSpace 判空拦住，这里不再动原文。
 	if cur.URL == url {
 		_, err = s.db.Exec(`UPDATE live_sources SET name=? WHERE id=?`, name, id)
 		return err

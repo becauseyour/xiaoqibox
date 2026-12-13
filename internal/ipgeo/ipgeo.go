@@ -3,7 +3,8 @@
 // 设计目标：零外部依赖、绝不拖慢登录。
 //   - 内网 / 回环 / 链路本地：直接本地判断，立即返回。
 //   - 公网 IP：走可配置的 HTTP 接口查询（默认 ip-api.com，中文），
-//     结果按 IP 缓存，失败只缓存 5 分钟，避免反复超时。
+//     结果按 IP 缓存；失败缓存 10 分钟，避免反复超时。
+//   - 同时最多 8 个查询在跑，名额满了直接放弃，不排队。
 //   - 任何异常都返回占位文本，不影响登录主流程。
 package ipgeo
 
@@ -28,6 +29,14 @@ var (
 	mu    sync.Mutex
 	cache = map[string]entry{}
 	cli   = &http.Client{Timeout: 2 * time.Second}
+
+	// sem 限制同时进行的归属地查询。
+	//
+	// 归属地只是登录日志里的附加信息，绝不能反过来拖垮登录：外部接口一旦
+	// 变慢或不可达，每个查询都要占满 2 秒超时。没有上限的话，一波并发登录
+	// 就能堆出成百上千个挂在超时上的连接，既拖慢响应又可能被接口方封禁。
+	// 拿不到名额就直接放弃，等下次登录再补。
+	sem = make(chan struct{}, 8)
 )
 
 type entry struct {
@@ -84,7 +93,7 @@ func Lookup(ctx context.Context, ip string) string {
 	value, solid := unknownText, false
 	defer func() {
 		mu.Lock()
-		ttl := 5 * time.Minute
+		ttl := 10 * time.Minute
 		if solid {
 			ttl = 24 * time.Hour
 		}
@@ -99,6 +108,15 @@ func Lookup(ctx context.Context, ip string) string {
 		cache[s] = entry{value: value, exp: time.Now().Add(ttl), solid: solid}
 		mu.Unlock()
 	}()
+
+	// 名额满了就不再发起外部查询，本轮先返回占位文本（上面 defer 会缓存
+	// 一段时间，避免每次登录都重试）。
+	select {
+	case sem <- struct{}{}:
+		defer func() { <-sem }()
+	default:
+		return value
+	}
 
 	tmpl := strings.TrimSpace(os.Getenv("XQ_IPGEO_URL"))
 	if tmpl == "" {

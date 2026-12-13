@@ -1,6 +1,7 @@
 package web
 
 import (
+	"compress/gzip"
 	"context"
 	"embed"
 	"errors"
@@ -47,6 +48,8 @@ type Server struct {
 
 	loginGuard *guard
 	result     *resultCache
+	livePage   livePageCache
+	detail     *detailCache
 }
 
 // New 创建服务。
@@ -81,6 +84,7 @@ func New(cfg *config.Config, st *store.Store, am *auth.Manager, lm *live.Manager
 			fails: map[string]*failInfo{},
 		},
 		result: newResultCache(),
+		detail: newDetailCache(),
 	}
 	if err := s.loadTemplates(); err != nil {
 		return nil, err
@@ -406,6 +410,96 @@ func (s *Server) render(c *Ctx, page string, data map[string]any) {
 	if err := t.ExecuteTemplate(c.W, layout, base); err != nil {
 		log.Printf("[web] 渲染 %s 失败: %v", page, err)
 	}
+}
+
+// livePageCache 缓存 /live 页面 content 片段的渲染结果。
+//
+// 直播页要把几千个频道逐个渲染成按钮，实测单核只有 ~50 QPS，而这段 HTML
+// 与用户无关（用户名、管理入口、默认密码提醒都在 base 布局里）。按
+// 「数据版本 + 站点名 + 30 秒时间片」做 key：同步发布新数据后 key 变化，
+// 立即重渲染一次；时间片保证「更新于 N 分钟前」这类相对文案不会长期停滞。
+type livePageCache struct {
+	mu   sync.RWMutex
+	key  string
+	body string
+}
+
+func (c *livePageCache) get(key string) (string, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.key == key && c.body != "" {
+		return c.body, true
+	}
+	return "", false
+}
+
+func (c *livePageCache) set(key, body string) {
+	c.mu.Lock()
+	c.key, c.body = key, body
+	c.mu.Unlock()
+}
+
+// renderLive 渲染直播页：content 走缓存，base 布局每次按当前用户执行。
+//
+// 命中缓存时连 Groups()/Stats() 都不取——那两个方法要把几千个频道深拷贝
+// 一遍，光拷贝就够吃掉可观 CPU，而命中缓存时根本用不到。
+func (s *Server) renderLive(c *Ctx) {
+	t, ok := s.pages["live"]
+	if !ok {
+		log.Printf("[web] 未知模板: live")
+		http.Error(c.W, "模板缺失", http.StatusInternalServerError)
+		return
+	}
+	key := fmt.Sprintf("%d|%s|%d", s.live.Version(), s.siteName(), time.Now().Unix()/30)
+	frag, hit := s.livePage.get(key)
+	data := map[string]any{}
+	if !hit {
+		data["Groups"] = s.live.Groups()
+		data["Stats"] = s.live.Stats()
+		data["Base"] = s.PublicBase()
+		var b strings.Builder
+		if err := t.ExecuteTemplate(&b, "content", data); err != nil {
+			log.Printf("[web] 渲染 live 失败: %v", err)
+			return
+		}
+		frag = b.String()
+		s.livePage.set(key, frag)
+	}
+	base := s.baseData(c)
+	for k, v := range data {
+		base[k] = v
+	}
+	// 片段由本包模板产出（变量均已转义），可以安全地作为已渲染 HTML 注入。
+	base["RenderedContent"] = template.HTML(frag)
+	c.W.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := t.ExecuteTemplate(c.W, "base.html", base); err != nil {
+		log.Printf("[web] 渲染 live 失败: %v", err)
+	}
+}
+
+// acceptsGzip 判断客户端是否接受 gzip；显式 "gzip;q=0" 视为拒绝。
+func acceptsGzip(r *http.Request) bool {
+	ae := strings.ToLower(r.Header.Get("Accept-Encoding"))
+	if !strings.Contains(ae, "gzip") {
+		return false
+	}
+	return !strings.Contains(ae, "gzip;q=0")
+}
+
+// writeTextBody 输出文本响应，客户端支持时压缩。
+//
+// 订阅列表动辄 1MB 以上，而且几乎全是可压缩的 ASCII 文本（实测 1.3MB →
+// 约 130KB）。公网弱网、电视盒子这种场景下，省下的是十几秒的加载时间。
+func writeTextBody(w http.ResponseWriter, r *http.Request, contentType string, body []byte) {
+	w.Header().Set("Content-Type", contentType)
+	if len(body) > 2048 && acceptsGzip(r) {
+		w.Header().Set("Content-Encoding", "gzip")
+		gz := gzip.NewWriter(w)
+		_, _ = gz.Write(body)
+		_ = gz.Close()
+		return
+	}
+	_, _ = w.Write(body)
 }
 
 func (s *Server) renderError(w http.ResponseWriter, r *http.Request, code int, msg string) {

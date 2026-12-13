@@ -84,11 +84,6 @@ func (s *Server) handleDetail(c *Ctx) {
 		s.renderError(c.W, c.R, http.StatusNotFound, "未找到该影片："+errText(derr))
 		return
 	}
-	r := struct {
-		v   *vod.Vod
-		err error
-	}{v, derr}
-	_ = r
 
 	hist, _ := s.st.GetHistory(c.User.ID, site, id)
 	data := map[string]any{
@@ -162,14 +157,7 @@ func (s *Server) handlePlay(c *Ctx) {
 }
 
 func (s *Server) handleLive(c *Ctx) {
-	groups := s.live.Groups()
-	stats := s.live.Stats()
-	data := map[string]any{
-		"Groups": groups,
-		"Stats":  stats,
-		"Base":   s.PublicBase(),
-	}
-	s.render(c, "live", data)
+	s.renderLive(c)
 }
 
 func (s *Server) handleMe(c *Ctx) {

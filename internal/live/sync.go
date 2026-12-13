@@ -639,6 +639,13 @@ func (m *Manager) Groups() []Group {
 	return out
 }
 
+// Version 返回数据版本号。每次发布新频道数据时自增，供上层做渲染缓存失效。
+func (m *Manager) Version() uint64 {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.gen
+}
+
 // Playlist 返回当前 M3U 文本。
 func (m *Manager) Playlist() string {
 	m.mu.RLock()

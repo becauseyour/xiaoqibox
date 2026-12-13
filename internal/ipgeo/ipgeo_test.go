@@ -2,8 +2,14 @@ package ipgeo
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestLookupLocal(t *testing.T) {
@@ -41,4 +47,36 @@ func TestLookupUnknownOnFailure(t *testing.T) {
 		t.Errorf("失败时应返回 %q, 实际 %q", unknownText, got)
 	}
 	_ = os.Getenv("XQ_IPGEO_URL")
+}
+
+// 外部接口再慢，也不能让并发查询无限放大：名额满了直接放弃，
+// 否则一波登录就能堆出成百上千个挂在超时上的连接。
+func TestLookupBoundedConcurrency(t *testing.T) {
+	var hits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		time.Sleep(300 * time.Millisecond)
+		_, _ = w.Write([]byte(`{"status":"success","country":"中国","regionName":"","city":"杭州"}`))
+	}))
+	defer srv.Close()
+	t.Setenv("XQ_IPGEO_URL", srv.URL+"/{ip}")
+
+	mu.Lock()
+	cache = map[string]entry{}
+	mu.Unlock()
+
+	var wg sync.WaitGroup
+	for i := 0; i < 60; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_ = Lookup(context.Background(), fmt.Sprintf("8.8.8.%d", i))
+		}(i)
+	}
+	wg.Wait()
+
+	// 上限 8，允许少量早完成的请求让出名额后被后续请求补上
+	if got := atomic.LoadInt32(&hits); got > 16 {
+		t.Fatalf("并发上限失效：实际打到外部接口 %d 次", got)
+	}
 }

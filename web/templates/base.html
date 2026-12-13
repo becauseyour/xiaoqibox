@@ -62,7 +62,7 @@
 {{end}}
 
 <main class="main {{if not .User}}main-plain{{end}}">
-{{template "content" .}}
+{{if .RenderedContent}}{{.RenderedContent}}{{else}}{{template "content" .}}{{end}}
 </main>
 
 {{if .User}}

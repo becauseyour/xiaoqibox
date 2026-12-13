@@ -76,14 +76,25 @@ func (c *resultCache) load(key string, ttl time.Duration, fn func() []vod.Result
 	c.inFlight[key] = call
 	c.mu.Unlock()
 
-	val := fn()
-	c.set(key, val, ttl)
+	// 用 defer 收尾：fn 里万一把 panic 抛出来，等待同一个 key 的请求
+	// 不能永久挂在 <-call.done 上（那等于整批请求一起卡死）。
+	var (
+		val []vod.Result
+		ok  bool
+	)
+	defer func() {
+		if ok {
+			c.set(key, val, ttl)
+		}
+		c.mu.Lock()
+		call.val = val
+		delete(c.inFlight, key)
+		close(call.done)
+		c.mu.Unlock()
+	}()
 
-	c.mu.Lock()
-	call.val = val
-	delete(c.inFlight, key)
-	close(call.done)
-	c.mu.Unlock()
+	val = fn()
+	ok = true
 	return val
 }
 

@@ -65,10 +65,9 @@ func (s *Server) handlePlaylist(c *Ctx) {
 	}
 	body := s.live.Playlist()
 	body = s.withEPG(body, s.playlistToken(u.ID), nil)
-	c.W.Header().Set("Content-Type", "audio/x-mpegurl; charset=utf-8")
 	c.W.Header().Set("Content-Disposition", `inline; filename="xiaoqi.m3u"`)
 	c.W.Header().Set("Cache-Control", "no-cache")
-	c.W.Write([]byte(body))
+	writeTextBody(c.W, c.R, "audio/x-mpegurl; charset=utf-8", []byte(body))
 }
 
 // authorizePlaylist 校验播放列表访问权限：token 参数优先，其次登录 cookie。

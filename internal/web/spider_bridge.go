@@ -25,10 +25,13 @@ func (s *Server) spiderOf(x *store.Site) *vod.SpiderSite {
 
 // vodDetail 统一取详情：爬虫站点走脚本，其它走采集接口。
 func (s *Server) vodDetail(ctx context.Context, x *store.Site, id string) (*vod.Vod, error) {
-	if sp := s.spiderOf(x); sp != nil {
-		return sp.Detail(ctx, id)
-	}
-	return s.vods.Client.Detail(ctx, x.API, id)
+	key := x.Name + "|" + id
+	return s.detail.load(key, func() (*vod.Vod, error) {
+		if sp := s.spiderOf(x); sp != nil {
+			return sp.Detail(ctx, id)
+		}
+		return s.vods.Client.Detail(ctx, x.API, id)
+	})
 }
 
 // spiderPlayResolve 爬虫的 play 方法可能直接给出直链，也可能给需要再解析的地址。

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/becauseyour/xiaoqibox/internal/ipgeo"
@@ -154,13 +155,28 @@ func (s *Store) DeleteUser(id int64) error {
 	return tx.Commit()
 }
 
-// TouchLogin 记录登录成功。归属地查询放在这里，调用方无需感知。
+// TouchLogin 记录登录成功。
+//
+// 同上：归属地不能卡在登录请求上。内网地址本地判定后直接写，公网地址先
+// 写空，异步查到再补，绝不为了"日志里多个城市"让用户多等两秒。
 func (s *Store) TouchLogin(id int64, ip string) error {
-	loc := ipgeo.Lookup(context.Background(), ip)
+	loc := ipgeo.LookupLocal(ip)
 	_, err := s.db.Exec(
 		`UPDATE users SET last_login_at=?, last_login_ip=?, last_login_location=? WHERE id=?`,
 		now(), ip, loc, id)
-	return err
+	if err != nil {
+		return err
+	}
+	if loc == "" && strings.TrimSpace(ip) != "" {
+		go func() {
+			l := ipgeo.Lookup(context.Background(), ip)
+			if l == "" || l == unknownLocation {
+				return
+			}
+			_, _ = s.db.Exec(`UPDATE users SET last_login_location=? WHERE id=? AND last_login_ip=?`, l, id, ip)
+		}()
+	}
+	return nil
 }
 
 // CountUsers 用户总数。
@@ -178,17 +194,38 @@ func (s *Store) CountAdmins() (int, error) {
 }
 
 // AddLoginLog 记录一条登录尝试。
+//
+// 归属地查询绝不能卡在登录请求上：外部接口不可达时单次要等满 2 秒超时，
+// 首登、换 IP 登录都会被拖成"转圈两秒"。这里先写本地能判定的内网归属，
+// 公网地址异步补写——查到了再 UPDATE，查不到也不影响这次登录。
 func (s *Store) AddLoginLog(userID int64, username, ip, ua string, ok bool) error {
 	v := 0
 	if ok {
 		v = 1
 	}
-	loc := ipgeo.Lookup(context.Background(), ip)
-	_, err := s.db.Exec(
+	loc := ipgeo.LookupLocal(ip)
+	res, err := s.db.Exec(
 		`INSERT INTO login_logs(user_id,username,ip,location,ua,ok,created_at) VALUES(?,?,?,?,?,?,?)`,
 		userID, username, ip, loc, ua, v, now())
-	return err
+	if err != nil {
+		return err
+	}
+	if loc == "" && strings.TrimSpace(ip) != "" {
+		if id, e := res.LastInsertId(); e == nil && id > 0 {
+			go func() {
+				l := ipgeo.Lookup(context.Background(), ip)
+				if l == "" || l == unknownLocation {
+					return
+				}
+				_, _ = s.db.Exec(`UPDATE login_logs SET location=? WHERE id=?`, l, id)
+			}()
+		}
+	}
+	return nil
 }
+
+// unknownLocation 与 ipgeo 的占位文本保持一致，避免把"未知"写回库。
+const unknownLocation = "未知"
 
 // LoginLog 登录记录。
 type LoginLog struct {

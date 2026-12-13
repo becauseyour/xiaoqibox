@@ -82,11 +82,10 @@ func (s *Server) handleSubEntry(c *Ctx) {
 	if format == "m3u" {
 		body := s.live.PlaylistOf(s.liveSourceNames(sub))
 		body = s.withEPG(body, s.playlistToken(u.ID), sub)
-		c.W.Header().Set("Content-Type", "audio/x-mpegurl; charset=utf-8")
 		c.W.Header().Set("Content-Disposition",
 			fmt.Sprintf(`inline; filename="%s.m3u"`, sub.Slug))
 		c.W.Header().Set("Cache-Control", "no-cache")
-		c.W.Write([]byte(body))
+		writeTextBody(c.W, c.R, "audio/x-mpegurl; charset=utf-8", []byte(body))
 		return
 	}
 
@@ -127,11 +126,10 @@ func (s *Server) handleLiveSourceM3U(c *Ctx) {
 	}
 	body := s.live.PlaylistOf([]string{name})
 	body = withTvgURL(body, s.epgURL(epgURL, s.playlistToken(u.ID)))
-	c.W.Header().Set("Content-Type", "audio/x-mpegurl; charset=utf-8")
 	c.W.Header().Set("Content-Disposition",
 		fmt.Sprintf(`inline; filename="live-%d.m3u"`, id))
 	c.W.Header().Set("Cache-Control", "no-cache")
-	c.W.Write([]byte(body))
+	writeTextBody(c.W, c.R, "audio/x-mpegurl; charset=utf-8", []byte(body))
 }
 
 // subUser 订阅类地址的用户识别：token 参数优先，其次登录 cookie。

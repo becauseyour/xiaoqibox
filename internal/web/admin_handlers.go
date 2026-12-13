@@ -516,6 +516,12 @@ func (s *Server) handleAdminLiveEdit(c *Ctx) {
 		http.Redirect(c.W, c.R, "/admin/live?err=empty", http.StatusFound)
 		return
 	}
+	// 改名前先记下旧名字：已发布数据都按源名做键，改完不搬键的话，
+	// 下面那次 Reconcile 会把这个源当成「已删除」把数据整段裁掉。
+	oldName := ""
+	if cur, err := s.st.LiveSourceByID(id); err == nil {
+		oldName = cur.Name
+	}
 	if err := s.st.UpdateLiveSource(id, name, u); err != nil {
 		// 名称重复和「源被删了」是两回事，提示要分开，否则管理员会去翻已删除的源
 		if errors.Is(err, store.ErrNameExists) {
@@ -533,6 +539,11 @@ func (s *Server) handleAdminLiveEdit(c *Ctx) {
 	// 白等一个周期。测速不在这条路径上——只换了地址的源，测速反倒不该跑：
 	// 上一轮测速的结果是旧线路的，新线路全被当成不可播剔掉就白换了。
 	go func() {
+		// 改过名字时先把已发布数据的键搬到新名字，再重排分组；
+		// 顺序反了会把整个源当成已删除裁掉。
+		if oldName != "" {
+			s.live.RenameSource(oldName, name)
+		}
 		// 只改了名字时，已发布数据里还挂着旧名字的分组，先原地重排一次；
 		// 不做这一步，/live/{id}.m3u 要等到下次同步才有内容。
 		s.live.Reconcile()

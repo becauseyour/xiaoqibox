@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -30,6 +31,27 @@ type RemoteFile struct {
 	Lang    string
 	Content string
 	SHA     string
+}
+
+// RepoEntry 浏览目录时的一个条目（文件夹或脚本文件）。
+type RepoEntry struct {
+	Name  string `json:"name"`  // 显示名
+	Path  string `json:"path"`  // 相对仓库根目录的完整路径
+	Type  string `json:"type"`  // "dir" 或 "file"
+	Size  int64  `json:"size"`  // 文件字节数，文件夹为 0
+	Count int    `json:"count"` // 文件夹内脚本数（粗略，用于提示）
+}
+
+// BrowseResult 一次目录浏览的结果。
+type BrowseResult struct {
+	Owner string      `json:"owner"`
+	Repo  string      `json:"repo"`
+	Ref   string      `json:"ref"`  // 实际使用的分支
+	Path  string      `json:"path"` // 当前目录（相对根）
+	Base  string      `json:"base"` // 用户输入的仓库基准地址（供导入回传）
+	Dirs  []RepoEntry `json:"dirs"`
+	Files []RepoEntry `json:"files"`
+	Mode  string      `json:"mode"` // "github" 或 "jsdelivr" 数据源
 }
 
 var sourceHTTP = &http.Client{
@@ -222,9 +244,22 @@ func listFiles(ctx context.Context, r Repo) ([]string, error) {
 	return nil, lastErr
 }
 
+// escapeRepoPath 逐段转义仓库内路径。
+// 关键：不能对整个 path 用 QueryEscape——那会把 "/" 变成 "%2F"，
+// GitHub contents API 会把 %2F 当字面量，导致子目录一律 404（导入失败的根因）。
+func escapeRepoPath(p string) string {
+	segs := strings.Split(strings.Trim(p, "/"), "/")
+	for i, s := range segs {
+		if s != "" {
+			segs[i] = url.PathEscape(s)
+		}
+	}
+	return strings.Join(segs, "/")
+}
+
 func listViaGitHub(ctx context.Context, r Repo, ref string) ([]string, error) {
 	u := fmt.Sprintf("https://api.github.com/repos/%s/%s/contents/%s?ref=%s",
-		r.Owner, r.Name, url.QueryEscape(r.Path), url.QueryEscape(ref))
+		r.Owner, r.Name, escapeRepoPath(r.Path), url.QueryEscape(ref))
 	body, err := getLimited(ctx, u, 4<<20)
 	if err != nil {
 		return nil, err
@@ -250,37 +285,259 @@ func listViaGitHub(ctx context.Context, r Repo, ref string) ([]string, error) {
 	return out, nil
 }
 
-func listViaJSDelivr(ctx context.Context, r Repo, ref string) ([]string, error) {
+// jsDelivrNode jsdelivr data API 的节点；目录的 files 可能继续嵌套。
+type jsDelivrNode struct {
+	Name  string         `json:"name"`
+	Type  string         `json:"type"`
+	Path  string         `json:"path"`
+	Size  int64          `json:"size"`
+	Files []jsDelivrNode `json:"files"`
+}
+
+func fetchJSDelivrTree(ctx context.Context, r Repo, ref string) ([]jsDelivrNode, error) {
 	u := fmt.Sprintf("https://data.jsdelivr.com/v1/package/gh/%s/%s@%s",
 		r.Owner, r.Name, url.QueryEscape(ref))
-	body, err := getLimited(ctx, u, 4<<20)
+	body, err := getLimited(ctx, u, 8<<20)
 	if err != nil {
 		return nil, err
 	}
 	var data struct {
-		Files []struct {
-			Name string `json:"name"`
-			Type string `json:"type"`
-			Path string `json:"path"`
-		} `json:"files"`
+		Files []jsDelivrNode `json:"files"`
 	}
 	if err := json.Unmarshal(body, &data); err != nil {
 		return nil, err
 	}
+	return data.Files, nil
+}
+
+// jsdelivr data API 的节点没有 path 字段，必须按层级用 name 拼出仓库内完整路径。
+func flattenJSDelivr(nodes []jsDelivrNode, parent string, out *[]jsDelivrNode) {
+	for _, n := range nodes {
+		p := n.Name
+		if parent != "" {
+			p = parent + "/" + n.Name
+		}
+		n.Path = p
+		*out = append(*out, n)
+		if len(n.Files) > 0 {
+			flattenJSDelivr(n.Files, p, out)
+		}
+	}
+}
+
+func listViaJSDelivr(ctx context.Context, r Repo, ref string) ([]string, error) {
+	nodes, err := fetchJSDelivrTree(ctx, r, ref)
+	if err != nil {
+		return nil, err
+	}
+	var flat []jsDelivrNode
+	flattenJSDelivr(nodes, "", &flat)
 	prefix := ""
 	if r.Path != "" {
 		prefix = strings.Trim(r.Path, "/") + "/"
 	}
-	out := make([]string, 0, len(data.Files))
-	for _, f := range data.Files {
+	out := make([]string, 0, len(flat))
+	for _, f := range flat {
 		if f.Type != "file" {
 			continue
 		}
-		p := strings.TrimPrefix(f.Path, "/")
+		p := strings.Trim(f.Path, "/")
 		if prefix != "" && !strings.HasPrefix(p, prefix) {
 			continue
 		}
-		out = append(out, strings.TrimPrefix(p, prefix))
+		// 保留仓库内完整路径，FetchContent 需要它拼 raw 地址。
+		// 旧实现 TrimPrefix 掉前缀，导致子目录文件下载时路径不完整。
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// Browse 列出仓库某个目录的直接子项：文件夹与脚本文件分开返回。
+// 不递归，供前端逐级点开浏览、勾选导入。
+func Browse(ctx context.Context, rawURL, dir string) (*BrowseResult, error) {
+	r, err := ParseRepoURL(rawURL)
+	if err != nil {
+		return nil, err
+	}
+	// base 用「owner/repo」+ 用户输入里带的 ref，作为后续导入的基准
+	base := fmt.Sprintf("https://github.com/%s/%s", r.Owner, r.Name)
+	if r.Ref != "" {
+		base += "/tree/" + r.Ref
+	}
+	// dir 为空时沿用地址里自带的目录（用户直接输入 /tree/main/js 也能进 js）；
+	// "__root__" 是前端面包屑「回仓库根」的显式标记。
+	dir = strings.Trim(strings.TrimSpace(dir), "/")
+	if dir == "__root__" {
+		dir = ""
+	} else if dir == "" {
+		dir = r.Path
+	}
+	if looksLikeFile(dir) {
+		dir = path.Dir(dir)
+		if dir == "." {
+			dir = ""
+		}
+	}
+	r.Path = dir
+
+	refs := []string{r.Ref}
+	if r.Ref == "" {
+		refs = []string{"main", "master"}
+	}
+	var entries []RepoEntry
+	var usedRef, mode string
+	var lastErr error
+	for _, ref := range refs {
+		if es, err := browseViaGitHub(ctx, *r, ref); err == nil {
+			entries, usedRef, mode, lastErr = es, ref, "github", nil
+			break
+		}
+		if es, err := browseViaJSDelivr(ctx, *r, ref); err == nil {
+			entries, usedRef, mode, lastErr = es, ref, "jsdelivr", nil
+			break
+		} else {
+			lastErr = err
+		}
+	}
+	if lastErr != nil && entries == nil {
+		return nil, lastErr
+	}
+
+	res := &BrowseResult{
+		Owner: r.Owner, Repo: r.Name, Ref: usedRef, Path: dir, Base: base,
+		Dirs: []RepoEntry{}, Files: []RepoEntry{}, Mode: mode,
+	}
+	for _, e := range entries {
+		if e.Type == "dir" {
+			res.Dirs = append(res.Dirs, e)
+		} else if e.Type == "file" && looksLikeFile(e.Path) && !isSDKFile(e.Path) {
+			res.Files = append(res.Files, e)
+		}
+	}
+	sortEntries(res.Dirs)
+	sortEntries(res.Files)
+	return res, nil
+}
+
+func sortEntries(es []RepoEntry) {
+	sort.Slice(es, func(i, j int) bool { return es[i].Name < es[j].Name })
+}
+
+// browseViaGitHub 调 GitHub contents API 列单层目录。
+func browseViaGitHub(ctx context.Context, r Repo, ref string) ([]RepoEntry, error) {
+	u := fmt.Sprintf("https://api.github.com/repos/%s/%s/contents/%s?ref=%s",
+		r.Owner, r.Name, escapeRepoPath(r.Path), url.QueryEscape(ref))
+	body, err := getLimited(ctx, u, 4<<20)
+	if err != nil {
+		return nil, err
+	}
+	var raw []struct {
+		Name string `json:"name"`
+		Path string `json:"path"`
+		Type string `json:"type"`
+		Size int64  `json:"size"`
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return nil, err
+	}
+	out := make([]RepoEntry, 0, len(raw))
+	for _, e := range raw {
+		t := e.Type
+		if t != "dir" && t != "file" {
+			continue
+		}
+		out = append(out, RepoEntry{Name: e.Name, Path: e.Path, Type: t, Size: e.Size})
+	}
+	return out, nil
+}
+
+// browseViaJSDelivr 从 jsdelivr 全量文件树里筛出指定目录的直接子项。
+// 递归展开所有层级，避免多层子目录时列不出来。
+func browseViaJSDelivr(ctx context.Context, r Repo, ref string) ([]RepoEntry, error) {
+	nodes, err := fetchJSDelivrTree(ctx, r, ref)
+	if err != nil {
+		return nil, err
+	}
+	var flat []jsDelivrNode
+	flattenJSDelivr(nodes, "", &flat)
+	wantDir := strings.Trim(r.Path, "/")
+	out := []RepoEntry{}
+	seen := map[string]bool{}
+	for _, n := range flat {
+		p := strings.Trim(n.Path, "/")
+		rest := p
+		if wantDir != "" {
+			if p == wantDir {
+				continue // 目录自身，不是子项
+			}
+			if !strings.HasPrefix(p, wantDir+"/") {
+				continue
+			}
+			rest = strings.TrimPrefix(p, wantDir+"/")
+		}
+		if rest == "" {
+			continue
+		}
+		segs := strings.Split(rest, "/")
+		first := segs[0]
+		t := n.Type
+		if t == "directory" || len(segs) > 1 {
+			t = "dir"
+		}
+		if t != "dir" && t != "file" {
+			continue
+		}
+		full := first
+		if wantDir != "" {
+			full = wantDir + "/" + first
+		}
+		if seen[full] {
+			continue
+		}
+		seen[full] = true
+		out = append(out, RepoEntry{Name: first, Path: full, Type: t, Size: n.Size})
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("目录为空或不存在: %s", wantDir)
+	}
+	return out, nil
+}
+
+// FetchFiles 按给定路径列表拉取脚本内容，供勾选导入使用。
+func FetchFiles(ctx context.Context, rawURL string, paths []string, limit int) ([]RemoteFile, error) {
+	r, err := ParseRepoURL(rawURL)
+	if err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	out := make([]RemoteFile, 0, len(paths))
+	seen := map[string]bool{}
+	for _, p := range paths {
+		if len(out) >= limit {
+			break
+		}
+		p = strings.Trim(strings.TrimSpace(p), "/")
+		if !looksLikeFile(p) || seen[p] || isSDKFile(p) {
+			continue
+		}
+		seen[p] = true
+		content, err := FetchContent(ctx, *r, p)
+		if err != nil || strings.TrimSpace(content) == "" {
+			continue
+		}
+		lang := "js"
+		if strings.EqualFold(path.Ext(p), ".py") {
+			lang = "py"
+		}
+		out = append(out, RemoteFile{
+			Path: p, Name: ScriptName(p, content), Lang: lang,
+			Content: content, SHA: ContentSHA(content),
+		})
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("选中的文件没有可导入的脚本")
 	}
 	return out, nil
 }

@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -507,12 +508,20 @@ func (s *Server) handleAdminLiveAdd(c *Ctx) {
 func (s *Server) handleAdminLiveEdit(c *Ctx) {
 	id := parseID(c.Form("id"))
 	name := c.Form("name")
-	u := c.Form("url")
+	// 地址取原文而不是 c.Form：Ctx.Form 会 TrimSpace，库里若存着带空格的旧地址，
+	// 用户什么都不改点保存也会被判定成「换了地址」，白白作废一份缓存。
+	// 判空仍按去空格后的结果来。
+	u := c.R.FormValue("url")
 	if id <= 0 || strings.TrimSpace(name) == "" || strings.TrimSpace(u) == "" {
 		http.Redirect(c.W, c.R, "/admin/live?err=empty", http.StatusFound)
 		return
 	}
 	if err := s.st.UpdateLiveSource(id, name, u); err != nil {
+		// 名称重复和「源被删了」是两回事，提示要分开，否则管理员会去翻已删除的源
+		if errors.Is(err, store.ErrNameExists) {
+			http.Redirect(c.W, c.R, "/admin/live?err=exists", http.StatusFound)
+			return
+		}
 		http.Redirect(c.W, c.R, "/admin/live?err=save", http.StatusFound)
 		return
 	}

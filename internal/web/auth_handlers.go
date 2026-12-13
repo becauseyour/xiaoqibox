@@ -144,19 +144,28 @@ func (s *Server) handleRegisterPost(c *Ctx) {
 		return
 	}
 
-	if err := s.st.ConsumeInvite(code); err != nil {
-		fail(err.Error())
-		return
-	}
-
+	// 先把密码哈希算好，再进事务。哈希失败时邀请码一次都还没扣。
 	hash, err := auth.HashPassword(password)
 	if err != nil {
 		fail("密码处理失败")
 		return
 	}
-	u, err := s.st.CreateUser(username, hash, store.RoleUser, code)
+	// 扣邀请码次数与建用户在同一个事务里，建用户失败会整体回滚。
+	u, err := s.st.RegisterWithInvite(username, hash, code)
 	if err != nil {
-		fail("注册失败，请稍后重试")
+		switch {
+		case store.IsInviteErr(err):
+			// 邀请码无效/停用/过期/超限，原文可以直接展示
+			msg := err.Error()
+			if i := strings.Index(msg, ": "); i >= 0 {
+				msg = msg[i+2:]
+			}
+			fail(msg)
+		case store.IsUsernameTaken(err):
+			fail("该用户名已被占用")
+		default:
+			fail("注册失败，请稍后重试")
+		}
 		return
 	}
 	_ = s.st.AddLoginLog(u.ID, username, c.IP(), c.R.UserAgent(), true)

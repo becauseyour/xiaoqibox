@@ -112,22 +112,9 @@ func (s *Server) handleAdminSpiderUpload(c *Ctx) {
 		http.StatusFound)
 }
 
-// handleAdminSpiderGithubImport 从 GitHub 仓库/目录/单文件批量导入。
-func (s *Server) handleAdminSpiderGithubImport(c *Ctx) {
-	raw := strings.TrimSpace(c.Form("repo"))
-	if raw == "" {
-		http.Redirect(c.W, c.R, "/admin/spiders?err=emptyrepo", http.StatusFound)
-		return
-	}
-	ctx, cancel := context.WithTimeout(c.R.Context(), 70*time.Second)
-	defer cancel()
-	files, err := spider.FetchRepo(ctx, raw, 100)
-	if err != nil {
-		http.Redirect(c.W, c.R, "/admin/spiders?err=github&msg="+
-			url.QueryEscape(clipString(err.Error(), 120)), http.StatusFound)
-		return
-	}
-
+// saveRemoteFiles 把拉取到的远程脚本写入站点库，返回 (新增, 更新)。
+// 整目录导入与勾选导入共用同一套逻辑。
+func (s *Server) saveRemoteFiles(files []spider.RemoteFile, sourceURL string) (int, int) {
 	all, _ := s.st.ListSites(false)
 	have := map[string]*store.Site{}
 	maxSort := 0
@@ -144,7 +131,7 @@ func (s *Server) handleAdminSpiderGithubImport(c *Ctx) {
 			old.Script = f.Content
 			old.ScriptSHA = f.SHA
 			old.Source = "github"
-			old.SourceURL = raw
+			old.SourceURL = sourceURL
 			old.SourcePath = f.Path
 			old.Lang = f.Lang
 			old.UpdatedAt = nowUnix()
@@ -156,7 +143,7 @@ func (s *Server) handleAdminSpiderGithubImport(c *Ctx) {
 		maxSort++
 		x := &store.Site{
 			Name: f.Name, Kind: store.SiteKindSpider, Lang: f.Lang, Script: f.Content,
-			Enabled: true, Sort: maxSort, Source: "github", SourceURL: raw,
+			Enabled: true, Sort: maxSort, Source: "github", SourceURL: sourceURL,
 			SourcePath: f.Path, SourceRef: "", ScriptSHA: f.SHA, UpdatedAt: nowUnix(),
 		}
 		if s.st.SaveSite(x) == nil {
@@ -164,9 +151,65 @@ func (s *Server) handleAdminSpiderGithubImport(c *Ctx) {
 			added++
 		}
 	}
+	return added, updated
+}
+
+// handleAdminSpiderGithubImport 从 GitHub 仓库/目录/单文件批量导入（整目录一键导入）。
+func (s *Server) handleAdminSpiderGithubImport(c *Ctx) {
+	raw := strings.TrimSpace(c.Form("repo"))
+	if raw == "" {
+		http.Redirect(c.W, c.R, "/admin/spiders?err=emptyrepo", http.StatusFound)
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.R.Context(), 70*time.Second)
+	defer cancel()
+	files, err := spider.FetchRepo(ctx, raw, 100)
+	if err != nil {
+		http.Redirect(c.W, c.R, "/admin/spiders?err=github&msg="+
+			url.QueryEscape(clipString(err.Error(), 120)), http.StatusFound)
+		return
+	}
+	added, updated := s.saveRemoteFiles(files, raw)
 	http.Redirect(c.W, c.R,
 		fmt.Sprintf("/admin/spiders?ok=github&added=%d&updated=%d", added, updated),
 		http.StatusFound)
+}
+
+// handleAdminSpiderGithubBrowse 浏览 GitHub 仓库目录（分层，只列当前层）。
+func (s *Server) handleAdminSpiderGithubBrowse(c *Ctx) {
+	raw := strings.TrimSpace(c.Query("repo"))
+	dir := strings.TrimSpace(c.Query("path"))
+	if raw == "" {
+		writeJSON(c, 400, map[string]any{"ok": false, "msg": "请输入 GitHub 地址"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.R.Context(), 30*time.Second)
+	defer cancel()
+	res, err := spider.Browse(ctx, raw, dir)
+	if err != nil {
+		writeJSON(c, 502, map[string]any{"ok": false, "msg": clipString(err.Error(), 160)})
+		return
+	}
+	writeJSON(c, 200, map[string]any{"ok": true, "result": res})
+}
+
+// handleAdminSpiderGithubImportSelected 导入用户在浏览结果里勾选的文件。
+func (s *Server) handleAdminSpiderGithubImportSelected(c *Ctx) {
+	raw := strings.TrimSpace(c.Form("repo"))
+	paths := c.R.Form["paths"]
+	if raw == "" || len(paths) == 0 {
+		writeJSON(c, 400, map[string]any{"ok": false, "msg": "请先浏览并勾选要导入的脚本"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.R.Context(), 70*time.Second)
+	defer cancel()
+	files, err := spider.FetchFiles(ctx, raw, paths, 100)
+	if err != nil {
+		writeJSON(c, 502, map[string]any{"ok": false, "msg": clipString(err.Error(), 160)})
+		return
+	}
+	added, updated := s.saveRemoteFiles(files, raw)
+	writeJSON(c, 200, map[string]any{"ok": true, "added": added, "updated": updated})
 }
 
 type spiderUpdateItem struct {

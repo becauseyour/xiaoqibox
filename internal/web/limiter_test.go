@@ -45,8 +45,12 @@ func TestLimiterRefillsOverTime(t *testing.T) {
 	l := newLimiter(60, 2) // 每秒补 1 个
 	l.now = clock.Now
 
-	if !l.allow("ip") || !l.allow("ip") {
-		t.Fatal("初始两次应放行")
+	// 分开写而不是 || 连起来：短路求值会在第一次失败时跳过第二次调用，
+	// 后面的「令牌用尽后应拒绝」就测不到真实状态了。
+	for i := 0; i < 2; i++ {
+		if !l.allow("ip") {
+			t.Fatalf("初始第 %d 次应放行", i+1)
+		}
 	}
 	if l.allow("ip") {
 		t.Fatal("令牌用尽后应拒绝")

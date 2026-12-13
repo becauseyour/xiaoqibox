@@ -13,6 +13,11 @@ permissions:
 
 env:
   GO_VERSION: '1.27'
+  # staticcheck 内置的 go/types 必须能读懂当前 Go 编译出的导出数据。
+  # 之前锁 2025.1.1，搭配 Go 1.27 会直接报
+  # "export data version 5 is greater than maximum supported version 2"，
+  # 不是代码问题，是版本对不上。升 Go 时记得连这个一起看。
+  STATICCHECK_VERSION: '2026.2.2'
 
 jobs:
   # 门禁：任何一条不过就不进入镜像构建。
@@ -44,10 +49,12 @@ jobs:
         run: go vet ./...
 
       - name: staticcheck
-        uses: dominikh/staticcheck-action@v1
-        with:
-          version: '2025.1.1'
-          install-go: false
+        run: |
+          # 用 go install 而不是 staticcheck-action：action 装的同样是这个二进制，
+          # 但版本要能跟着 env 走，出问题时也好本地复现。
+          go install "honnef.co/go/tools/cmd/staticcheck@${STATICCHECK_VERSION}"
+          "$(go env GOPATH)/bin/staticcheck" -version
+          "$(go env GOPATH)/bin/staticcheck" ./...
 
       - name: 单元测试
         run: go test ./... -count=1

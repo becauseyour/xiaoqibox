@@ -166,9 +166,28 @@ func Normalize(name string) string {
 	return n
 }
 
+// isBuiltinGroup 是否为内置大类分组（有固定展示顺序）。
+func isBuiltinGroup(name string) bool {
+	for _, g := range GroupOrder {
+		if g == name {
+			return true
+		}
+	}
+	return false
+}
+
 // BuildGroups 把频道列表按分组归类并排序。
+// 分组顺序规则：
+//   - 启用了原始分组名（自定义源分组生效）时，按分组在源里首次出现的顺序排列；
+//   - 否则内置大类按 GroupOrder 固定顺序，其余分组按首次出现顺序排列。
+//
+// 频道列表本身是按源拉取顺序拼起来的，所以「首次出现顺序」就是源里的分组顺序。
+// 不再用 map 遍历决定分组顺序，避免每次启动顺序漂移。
 func BuildGroups(channels []Channel) []Group {
 	bucket := map[string][]Channel{}
+	firstSeen := map[string]int{}
+	seq := 0
+	rawGroupsInUse := false
 	for _, c := range channels {
 		g := c.Group
 		if g == "" {
@@ -178,30 +197,55 @@ func BuildGroups(channels []Channel) []Group {
 			g = "其他"
 		}
 		c.Group = g
+		if _, ok := firstSeen[g]; !ok {
+			firstSeen[g] = seq
+			seq++
+		}
+		// 自定义源的原始分组名被采用（且不是内置大类）→ 整体按源顺序展示。
+		if c.RawGroup != "" && c.RawGroup == g && !isBuiltinGroup(g) {
+			rawGroupsInUse = true
+		}
 		bucket[g] = append(bucket[g], c)
 	}
-	out := make([]Group, 0, len(bucket))
-	for _, name := range GroupOrder {
-		list, ok := bucket[name]
-		if !ok || len(list) == 0 {
-			continue
-		}
-		// 同分组内按频道名排序，名字相同的多条线路挨在一起
+
+	// 同分组内按频道名排序，名字相同的多条线路挨在一起。
+	for _, list := range bucket {
 		sort.SliceStable(list, func(i, j int) bool {
 			if list[i].Name == list[j].Name {
 				return list[i].Latency < list[j].Latency
 			}
 			return list[i].Name < list[j].Name
 		})
-		out = append(out, Group{Name: name, Channels: list})
-		delete(bucket, name)
 	}
-	// 未在预设顺序里的分组放最后
-	for name, list := range bucket {
-		if len(list) == 0 {
-			continue
+
+	byFirstSeen := func(names []string) func(int, int) bool {
+		return func(i, j int) bool { return firstSeen[names[i]] < firstSeen[names[j]] }
+	}
+	names := make([]string, 0, len(bucket))
+	if rawGroupsInUse {
+		for name := range bucket {
+			names = append(names, name)
 		}
-		out = append(out, Group{Name: name, Channels: list})
+		sort.Slice(names, byFirstSeen(names))
+	} else {
+		for _, name := range GroupOrder {
+			if _, ok := bucket[name]; ok {
+				names = append(names, name)
+			}
+		}
+		rest := make([]string, 0)
+		for name := range bucket {
+			if !isBuiltinGroup(name) {
+				rest = append(rest, name)
+			}
+		}
+		sort.Slice(rest, byFirstSeen(rest))
+		names = append(names, rest...)
+	}
+
+	out := make([]Group, 0, len(names))
+	for _, name := range names {
+		out = append(out, Group{Name: name, Channels: bucket[name]})
 	}
 	return out
 }

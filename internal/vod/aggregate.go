@@ -54,7 +54,11 @@ func collect(ctx context.Context, ch <-chan siteItem, n int, soft time.Duration)
 	got := 0
 	// 先等第一份结果（或一个都没有但上下文结束）
 	select {
-	case it := <-ch:
+	case it, ok := <-ch:
+		// channel 已关闭说明各站 goroutine 都结束了，没结果就是没结果
+		if !ok {
+			return buckets
+		}
 		buckets[it.idx] = it.res
 		got++
 	case <-ctx.Done():
@@ -64,7 +68,10 @@ func collect(ctx context.Context, ch <-chan siteItem, n int, soft time.Duration)
 	if soft <= 0 {
 		for got < n {
 			select {
-			case it := <-ch:
+			case it, ok := <-ch:
+				if !ok {
+					return buckets
+				}
 				buckets[it.idx] = it.res
 				got++
 			case <-ctx.Done():
@@ -78,19 +85,29 @@ func collect(ctx context.Context, ch <-chan siteItem, n int, soft time.Duration)
 	defer timer.Stop()
 	for got < n {
 		select {
-		case it := <-ch:
+		case it, ok := <-ch:
+			if !ok {
+				return buckets
+			}
 			buckets[it.idx] = it.res
 			got++
 		case <-timer.C:
-			for {
+			// 收尾时必须判断 channel 是否已关闭：关闭后的 channel 永远可读
+			// （返回零值），裸 for+select 会把零值当成新结果，覆盖已到达的
+			// 真实数据，甚至在无结果时空转。
+			for got < n {
 				select {
-				case it := <-ch:
+				case it, ok := <-ch:
+					if !ok {
+						return buckets
+					}
 					buckets[it.idx] = it.res
 					got++
 				default:
 					return buckets
 				}
 			}
+			return buckets
 		case <-ctx.Done():
 			return buckets
 		}

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/becauseyour/xiaoqibox/internal/store"
@@ -17,8 +18,14 @@ func nowUnix() int64 { return time.Now().Unix() }
 func contextBackground() context.Context { return context.Background() }
 
 // cacheTTL 结果缓存（简单内存缓存，避免重复解析）。
+//
+// 必须加锁：这是进程级全局缓存，而 handleTVBoxAPI 由 net/http 在多个
+// goroutine 里并发执行。客户端播一集剧往往会同时拉详情，裸 map 并发读写
+// 会直接触发 runtime 的 "concurrent map read and map write"，属于不可
+// recover 的 fatal error，整个进程都会退出。
 type ttlCache struct {
-	m map[string]ttlItem
+	mu sync.RWMutex
+	m  map[string]ttlItem
 }
 
 type ttlItem struct {
@@ -29,7 +36,9 @@ type ttlItem struct {
 var tvboxCache = &ttlCache{m: map[string]ttlItem{}}
 
 func (c *ttlCache) get(k string) (string, bool) {
+	c.mu.RLock()
 	it, ok := c.m[k]
+	c.mu.RUnlock()
 	if !ok || time.Now().After(it.exp) {
 		return "", false
 	}
@@ -37,6 +46,8 @@ func (c *ttlCache) get(k string) (string, bool) {
 }
 
 func (c *ttlCache) set(k, v string, d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if len(c.m) > 2000 {
 		c.m = map[string]ttlItem{}
 	}

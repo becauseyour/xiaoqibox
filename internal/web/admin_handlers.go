@@ -463,7 +463,8 @@ func (s *Server) handleAdminLive(c *Ctx) {
 	case "interval":
 		data["Notice"] = "更新间隔已保存，下次到点生效"
 	case "edited":
-		data["Notice"] = "名称和地址已保存，正在后台重新拉取，稍后刷新本页查看"
+		data["Notice"] = "名称和地址已保存，正在后台重新拉取" +
+			"（换了地址会接着测速一次），稍后刷新本页查看"
 	}
 	switch c.Query("err") {
 	case "exists":
@@ -518,9 +519,12 @@ func (s *Server) handleAdminLiveEdit(c *Ctx) {
 	}
 	// 改名前先记下旧名字：已发布数据都按源名做键，改完不搬键的话，
 	// 下面那次 Reconcile 会把这个源当成「已删除」把数据整段裁掉。
+	// 顺带记下地址是否真的变了：换地址才需要重新测速，只改名不必白跑几分钟。
 	oldName := ""
+	urlChanged := false
 	if cur, err := s.st.LiveSourceByID(id); err == nil {
 		oldName = cur.Name
+		urlChanged = cur.URL != u
 	}
 	if err := s.st.UpdateLiveSource(id, name, u); err != nil {
 		// 名称重复和「源被删了」是两回事，提示要分开，否则管理员会去翻已删除的源
@@ -536,8 +540,11 @@ func (s *Server) handleAdminLiveEdit(c *Ctx) {
 	// 保护误判成源站异常而退回旧数据。
 	//
 	// 用 SyncOrRetry 而不是裸 Sync：撞上定时同步时直接放弃会让这次修改
-	// 白等一个周期。测速不在这条路径上——只换了地址的源，测速反倒不该跑：
-	// 上一轮测速的结果是旧线路的，新线路全被当成不可播剔掉就白换了。
+	// 白等一个周期。
+	//
+	// 测速放在同步之后而不是之前：上一轮测速的结果是旧线路的，先测一遍新线路
+	// 还不在列表里，测了也是白测；同步成功后列表已经整份换成新地址的数据，
+	// 这时测速才有意义，也能让订阅列表尽快回到精简态（否则会一直是全量）。
 	go func() {
 		// 改过名字时先把已发布数据的键搬到新名字，再重排分组；
 		// 顺序反了会把整个源当成已删除裁掉。
@@ -547,7 +554,15 @@ func (s *Server) handleAdminLiveEdit(c *Ctx) {
 		// 只改了名字时，已发布数据里还挂着旧名字的分组，先原地重排一次；
 		// 不做这一步，/live/{id}.m3u 要等到下次同步才有内容。
 		s.live.Reconcile()
-		_ = s.live.SyncOrRetry(contextBackground())
+		ctx := contextBackground()
+		if err := s.live.SyncOrRetry(ctx); err != nil {
+			return
+		}
+		// 只有地址真的变了才测速：只改名时拉回来的还是同一批线路，
+		// 白跑几分钟还会把列表短暂压成精简态。开关与并发锁由 Speedtest 自己判断。
+		if urlChanged {
+			s.live.Speedtest(ctx)
+		}
 	}()
 	http.Redirect(c.W, c.R, "/admin/live?ok=edited", http.StatusFound)
 }

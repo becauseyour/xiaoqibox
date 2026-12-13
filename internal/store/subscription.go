@@ -262,9 +262,10 @@ func BuildAliases(sites, lives map[string]string) string {
 // cleanHomeSite 校验固定首页源：
 //   - 空值表示用客户端默认（不固定）；
 //   - 若方案指定了影视源（sites 非空），首页源必须在这批源里，否则设了也不会生效，直接清空；
-//   - 源名复用别名清洗规则，去掉控制字符、限长。
+//   - 只去控制字符，**不截断长度**：这里是源名，截断后就和真实源名对不上，
+//     会出现「界面显示已设首页、实际不生效」的静默失败。
 func cleanHomeSite(home, sites string) string {
-	home = cleanAlias(home)
+	home = cleanText(home, 0)
 	if home == "" {
 		return ""
 	}
@@ -294,7 +295,14 @@ func normalizeAliases(s string) string {
 }
 
 // cleanAlias 去掉控制字符并限制长度，防止别名把客户端配置撑坏。
-func cleanAlias(s string) string {
+func cleanAlias(s string) string { return cleanText(s, 40) }
+
+// cleanText 去掉控制字符（换行/制表符换成空格，其余控制字符丢弃）。
+// max>0 时按字符数截断，0 表示不截断。
+//
+// 注意：别名可以截断（它只是显示用的），但用来**匹配源名**的值不能截断，
+// 一旦截断就和真实源名对不上，表现为「设置了却不生效」。见 cleanHomeSite。
+func cleanText(s string, max int) string {
 	s = strings.TrimSpace(s)
 	var b strings.Builder
 	for _, r := range s {
@@ -308,8 +316,10 @@ func cleanAlias(s string) string {
 		b.WriteRune(r)
 	}
 	out := strings.TrimSpace(b.String())
-	if len([]rune(out)) > 40 {
-		out = string([]rune(out)[:40])
+	if max > 0 {
+		if rs := []rune(out); len(rs) > max {
+			out = string(rs[:max])
+		}
 	}
 	return out
 }

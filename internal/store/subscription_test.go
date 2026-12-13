@@ -1,6 +1,9 @@
 package store
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestBuildAliases(t *testing.T) {
 	js := BuildAliases(
@@ -47,6 +50,7 @@ func TestCleanAlias(t *testing.T) {
 }
 
 func TestCleanHomeSite(t *testing.T) {
+	long := strings.Repeat("超", 50) // 超过别名 40 字上限的源名
 	cases := []struct {
 		name  string
 		home  string
@@ -59,10 +63,24 @@ func TestCleanHomeSite(t *testing.T) {
 		{"不在选中源内", "丁", "甲,乙,丙", ""},
 		{"去空白", "  乙  ", "甲,乙", "乙"},
 		{"带控制字符", "乙\n丙", "", "乙 丙"},
+		// 源名不能按别名规则截断，否则长名源设了首页也不生效
+		{"超长源名不截断", long, long, long},
+		{"超长源名仍在选中列表内", long, "甲," + long + ",乙", long},
 	}
 	for _, c := range cases {
 		if got := cleanHomeSite(c.home, c.sites); got != c.want {
 			t.Errorf("%s: cleanHomeSite(%q,%q)=%q, want %q", c.name, c.home, c.sites, got, c.want)
 		}
+	}
+}
+
+// TestCleanAliasStillTruncates 确认别名仍然保留 40 字上限（改 cleanText 后不能被放开）。
+func TestCleanAliasStillTruncates(t *testing.T) {
+	long := strings.Repeat("超", 50)
+	if got := cleanAlias(long); len([]rune(got)) != 40 {
+		t.Errorf("别名应截断到 40 字，实际 %d 字", len([]rune(got)))
+	}
+	if got := cleanAlias("  正常别名\n"); got != "正常别名" {
+		t.Errorf("别名清洗错: %q", got)
 	}
 }

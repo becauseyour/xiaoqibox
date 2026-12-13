@@ -461,12 +461,16 @@ func (s *Server) handleAdminLive(c *Ctx) {
 		data["Notice"] = "节目单地址已保存"
 	case "interval":
 		data["Notice"] = "更新间隔已保存，下次到点生效"
+	case "edited":
+		data["Notice"] = "名称和地址已保存，正在后台重新拉取，稍后刷新本页查看"
 	}
 	switch c.Query("err") {
 	case "exists":
 		data["Notice"] = "同名直播源已存在"
 	case "empty":
 		data["Notice"] = "名称和地址都不能为空"
+	case "save":
+		data["Notice"] = "保存失败，直播源可能已被删除"
 	}
 	s.render(c, "admin_live", data)
 }
@@ -496,6 +500,29 @@ func (s *Server) handleAdminLiveAdd(c *Ctx) {
 		return
 	}
 	http.Redirect(c.W, c.R, "/admin/live?ok=added", http.StatusFound)
+}
+
+// handleAdminLiveEdit 修改直播源的名称与 M3U 地址（内置源也能改，
+// 改完就不再跟随默认地址，升级时也不会被覆盖）。
+func (s *Server) handleAdminLiveEdit(c *Ctx) {
+	id := parseID(c.Form("id"))
+	name := c.Form("name")
+	u := c.Form("url")
+	if id <= 0 || strings.TrimSpace(name) == "" || strings.TrimSpace(u) == "" {
+		http.Redirect(c.W, c.R, "/admin/live?err=empty", http.StatusFound)
+		return
+	}
+	if err := s.st.UpdateLiveSource(id, name, u); err != nil {
+		http.Redirect(c.W, c.R, "/admin/live?err=save", http.StatusFound)
+		return
+	}
+	// 改完立刻后台拉一次：新地址要马上看到效果，而不是等下一个更新周期。
+	// 地址变过这件事记在库里的 url_changed_at，重启后也不会被「数量骤减」
+	// 保护误判成源站异常而退回旧数据。
+	go func() {
+		_ = s.live.Sync(contextBackground())
+	}()
+	http.Redirect(c.W, c.R, "/admin/live?ok=edited", http.StatusFound)
 }
 
 // handleAdminLiveInterval 设置某个直播源的独立更新间隔。

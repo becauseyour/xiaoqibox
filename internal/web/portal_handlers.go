@@ -320,7 +320,13 @@ func (s *Server) handleResolve(c *Ctx) {
 			}
 			hdrMap = pr.Header
 		}
-		playURL, hdrs = s.spiderPlayResolve(ctx, ref, raw)
+		playURL, hdrs, err = s.spiderPlayResolve(ctx, ref, raw)
+		if err != nil {
+			writeJSON(c, 502, map[string]any{
+				"ok": false, "msg": "解析播放地址失败：" + err.Error(), "raw": raw,
+			})
+			return
+		}
 		// 爬虫自己声明的请求头优先（服务端解析给的会覆盖同名项，但不丢爬虫的）
 		for k, val := range hdrMap {
 			hdrs = setHeader(hdrs, k, val)

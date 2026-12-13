@@ -1,0 +1,127 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: '1.27'
+
+jobs:
+  # 门禁：任何一条不过就不进入镜像构建。
+  #
+  # 之前这里只有 vet + build，导致「能编译但测试红」的改动可以一路发到
+  # GHCR——有一次推送把源文件写成了占位符，build 依然通过。
+  test:
+    name: 测试与静态检查
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: 格式检查
+        run: |
+          out=$(gofmt -l .)
+          if [ -n "$out" ]; then
+            echo "以下文件未通过 gofmt，请本地执行 gofmt -w："
+            echo "$out"
+            exit 1
+          fi
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: staticcheck
+        uses: dominikh/staticcheck-action@v1
+        with:
+          version: '2025.1.1'
+          install-go: false
+
+      - name: 单元测试
+        run: go test ./... -count=1
+
+      - name: 竞态检测
+        run: go test -race ./... -count=1
+
+      - name: 覆盖率
+        run: |
+          go test ./... -coverprofile=cover.out -covermode=atomic -count=1
+          echo "===== 总览 ====="
+          go tool cover -func=cover.out | tail -1
+
+      - name: 覆盖率门槛
+        run: |
+          # 只对核心包设门槛。web 是全部 HTTP 入口与鉴权分支所在，
+          # 需要守住底线；其余包先记录不拦截，避免一次性卡死。
+          go test ./internal/web/ -coverprofile=web.out -covermode=atomic -count=1 > /dev/null
+          cov=$(go tool cover -func=web.out | tail -1 | awk '{print $NF}' | tr -d '%')
+          echo "internal/web 覆盖率: ${cov}%"
+          if [ "${cov%.*}" -lt 20 ]; then
+            echo "::error::internal/web 覆盖率 ${cov}% 低于门槛 20%"
+            exit 1
+          fi
+
+      - name: 上传覆盖率报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: cover.out
+          if-no-files-found: ignore
+
+  # 镜像构建：只在 main 分支和版本 tag 上执行，且必须测试通过。
+  docker:
+    name: 构建并推送镜像
+    needs: test
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 设置 Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 登录 GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 生成镜像元数据
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+            type=sha,format=long
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+
+      - name: 构建并推送
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          build-args: |
+            VERSION=${{ github.ref_name }}-${{ github.sha }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

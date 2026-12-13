@@ -329,7 +329,9 @@ http://你的IP:7812/sub/tv.m3u?token=xxxx    ← 纯播放器用这个
 | `XQ_SPEEDTEST` | `1` | 设 `0` 关闭线路测速，保留全部线路 |
 | `XQ_SPEEDTEST_KEEP` | `2` | 每个频道保留几条最快线路（1~11） |
 | `XQ_SESSION_SECRET` | 自动生成并持久化 | 会话签名密钥 |
-| `XQ_DEBUG` | `0` | 调试模式 |
+| `XQ_DEBUG` | `0` | 调试模式（等价于把日志级别设为 debug） |
+| `XQ_LOG_LEVEL` | `info` | 日志级别：`debug` / `info` / `warn` / `error` |
+| `XQ_RATE_LIMIT` | `60` | 单个 IP 每分钟允许打到上游的请求数；`0` 关闭限流 |
 | `XQ_IPGEO_URL` | `ip-api.com` | 登录 IP 归属地查询接口，模板里用 `{ip}` 占位，如 `https://ip-api.com/json/{ip}?lang=zh-CN`；留空走默认，内网 IP 不查网 |
 
 ---
@@ -373,16 +375,68 @@ data/
 ├── xiaoqibox.db      # 用户、邀请码、资源站、收藏、历史
 ├── xiaoqibox.db-wal  # SQLite WAL
 ├── session.key       # 会话密钥
+├── backup/           # 自动备份（见下）
 └── live/             # 直播缓存与播放列表
 ```
 
-备份直接复制整个目录：
+**自动备份**：服务每天会做一次维护——清理过期数据（180 天前的登录日志、
+365 天前的观看记录、过期未用的邀请码），执行 `VACUUM` 回收空间，然后用
+`VACUUM INTO` 在 `data/backup/` 下生成一份快照，只保留最近 7 份。
+
+`VACUUM INTO` 走的是 SQLite 的一致读视图，即使此刻有写入在进行，产出的
+也是一个完整可用的库，不会出现「拷到一半」的情况。
+
+手动备份整个目录（会短暂停服）：
 
 ```bash
 docker stop xiaoqibox && tar czf backup.tgz -C /www/wwwroot/docker/xiaoqibox data && docker start xiaoqibox
 ```
 
-恢复：把 `data` 目录放回原位再启动。
+恢复：把 `data` 目录放回原位再启动。只想恢复数据库时，从 `data/backup/`
+取最近一份 `.db` 覆盖 `data/xiaoqibox.db` 即可（先停容器）。
+
+---
+
+## 监控
+
+`GET /metrics` 输出 Prometheus 文本格式指标，可以直接挂到 Prometheus 或
+Grafana Agent 上抓：
+
+| 指标 | 说明 |
+|---|---|
+| `xq_http_requests_total{method,path,status}` | 各接口请求数 |
+| `xq_http_request_duration_seconds` | 请求耗时直方图（p50/p95/p99 可算） |
+| `xq_cache_hits_total{cache}` / `xq_cache_misses_total{cache}` | 各缓存命中与未命中 |
+| `xq_live_channels` | 当前直播频道数（掉到 0 说明同步全失败） |
+| `go_goroutines` / `go_memstats_*` | 运行时读数 |
+| `xq_uptime_seconds` | 进程运行时长 |
+
+路径标签做过模板化（`/sub/{slug}`、`/live/{id}.m3u`），不会因为用户数增长
+把时间序列撑爆。
+
+指标不含用户名、地址或任何请求内容。如果服务暴露在公网，建议在反向代理
+层把 `/metrics` 限制到内网网段。
+
+---
+
+## 日志
+
+日志是单行文本，带级别与结构化字段，`docker logs` 直接可读：
+
+```
+2026-12-13 17:48:13.562 WARN  请求被拒绝 bytes=13 cost=348µs ip=1.2.3.4 method=POST path=/login rid=231330183fea95a5 status=403 deny=cross-origin
+```
+
+几个字段值得关注：
+
+- `rid`：请求 ID。客户端请求头带 `X-Request-Id` 时沿用，否则自动生成并回写到
+  响应头，用户报障时给这个 ID 就能直接定位到日志行。
+- `deny`：请求被拒的原因（`cross-origin` / `rate-limited` / `banned` /
+  `user-invalid` / `not-admin`），比单看状态码有用。
+- 访问日志只记路径，不记查询串——订阅 token 和搜索词都在 query 里，
+  原样落盘等于把凭据写进日志文件。
+
+用 `XQ_LOG_LEVEL` 控制详细程度，生产环境建议 `info`，排查问题时临时切 `debug`。
 
 ---
 

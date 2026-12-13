@@ -1,0 +1,49 @@
+# 更新日志
+
+本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。镜像标签中
+`latest` 跟随 `main` 分支，`x.y.z` 对应 Git tag `vx.y.z`。
+
+## 未发布
+
+### 安全
+- Cookie 增加 `Secure` 标志，按 `r.TLS` 与 `X-Forwarded-Proto` 动态判断，
+  纯 HTTP 部署不会因升级而登录失效。
+- 新增 CSP（`base-uri` / `form-action` / `object-src` / `frame-ancestors`）、
+  `Permissions-Policy`；HSTS 仅在确认 HTTPS 时下发。
+- 非幂等请求增加 Origin / Referer 同源校验，配合 `Sec-Fetch-Site`，
+  挡掉跨站伪造提交。反代下只比较主机名。
+- 新增按 IP 的令牌桶限流，保护会打上游的接口（默认 60 次/分）。
+
+### 新增
+- `/metrics` 端点，Prometheus 文本格式：请求计数、延迟直方图、缓存命中率、
+  直播频道数、运行时读数。
+- 结构化访问日志：方法、路径、状态码、字节数、耗时、IP、用户 ID、请求 ID、
+  拒绝原因。只记路径不记 query。
+- `internal/logx`：分级日志，`XQ_LOG_LEVEL` 控制。
+- 每日数据维护：清理过期登录日志 / 观看记录 / 邀请码，`VACUUM` 回收空间，
+  `VACUUM INTO` 在线备份并保留最近 7 份。
+- 启动时校验配置，非法值修正为默认并告警，不再静默沿用。
+
+### 变更
+- Go 版本要求提升到 1.26，CI 与镜像使用 1.27。
+- CI 从「vet + build」升级为完整门禁：gofmt、vet、staticcheck、单元测试、
+  竞态检测、覆盖率门槛（`internal/web` ≥ 20%）。镜像构建必须测试通过。
+- 镜像增加 semver 标签，打 `v*` tag 会自动产出对应版本镜像。
+
+### 性能（承接上一轮）
+- `/live` 从 51 QPS 提升到约 2380 QPS：content 片段按「数据版本 + 站点名 +
+  30 秒时间片」缓存，命中时跳过 `Groups()`/`Stats()` 的深拷贝。
+- `/detail` 从 690 QPS 提升到约 7138 QPS：60 秒 TTL + 同 key 单飞，
+  避免热点影片把并发 1:1 放大到上游。
+- 订阅 M3U 协商 gzip，1.34 MB → 178 KB。
+- 登录不再同步等待归属地查询，公网 IP 登录从 2.09s 降到 0.09s。
+
+### 修复
+- `resultCache.load` 的 `fn` panic 时，同 key 等待者不再永久阻塞。
+- 详情页缓存并发写导致的竞态。
+- 登录跳转只接受站内路径，挡掉反斜杠归一化与头注入。
+
+## 0.1.0
+
+首个可用版本：多站聚合搜索、TVBox / M3U 订阅、直播源聚合与 EPG、
+爬虫脚本运行、用户与邀请码管理、管理后台。

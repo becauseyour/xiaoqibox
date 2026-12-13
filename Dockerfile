@@ -1,5 +1,5 @@
 # ---------- 构建阶段 ----------
-FROM golang:1.21-alpine AS build
+FROM golang:1.27-alpine AS build
 
 ARG VERSION=dev
 ENV CGO_ENABLED=0 GOOS=linux
@@ -19,7 +19,7 @@ RUN go build -trimpath \
       -o /out/xiaoqibox .
 
 # ---------- 运行阶段 ----------
-FROM alpine:3.20
+FROM alpine:3.22
 
 # node 用于执行 JS 爬虫脚本（Python 爬虫用系统的 python3，没有时可用 XQ_SPIDER_DOCKER 借容器）
 RUN apk add --no-cache ca-certificates tzdata curl nodejs python3 && \

@@ -1,6 +1,6 @@
 module github.com/becauseyour/xiaoqibox
 
-go 1.21
+go 1.26
 
 require (
 	golang.org/x/crypto v0.31.0

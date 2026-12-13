@@ -49,3 +49,73 @@ func TestMergeDedup(t *testing.T) {
 		t.Fatalf("去重顺序不正确: %+v", out)
 	}
 }
+
+// ctx 取消（用户断开）时应立刻返回，不能等到各站超时。
+func TestCollectReturnsOnContextCancel(t *testing.T) {
+	ch := make(chan siteItem) // 永远不写入，模拟所有站点卡住
+	ctx, cancel := context.WithCancel(context.Background())
+
+	done := make(chan struct{})
+	go func() {
+		collect(ctx, ch, 3, 0)
+		close(done)
+	}()
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("ctx 取消后 collect 应立刻返回")
+	}
+}
+
+// 空站点列表不应 panic，且返回可用的空桶。
+func TestCollectZeroSites(t *testing.T) {
+	ch := make(chan siteItem)
+	got := collect(context.Background(), ch, 0, 0)
+	if got == nil {
+		t.Fatal("空输入应返回非 nil 切片")
+	}
+	if len(got) != 0 {
+		t.Fatalf("空输入应返回长度 0，得到 %d", len(got))
+	}
+}
+
+// 无名的条目要被丢弃，否则列表里会出现点不开的空行。
+func TestMergeDropsEmptyName(t *testing.T) {
+	out := merge([][]Result{
+		{{Site: "a", Vod: Vod{Name: ""}}, {Site: "a", Vod: Vod{Name: "有名字"}}},
+	})
+	if len(out) != 1 {
+		t.Fatalf("无名条目应被丢弃，得到 %d 条：%+v", len(out), out)
+	}
+	if out[0].Vod.Name != "有名字" {
+		t.Fatalf("保留的应是有名字那条，得到 %q", out[0].Vod.Name)
+	}
+}
+
+func TestMergeNilAndEmpty(t *testing.T) {
+	if out := merge(nil); len(out) != 0 {
+		t.Fatalf("nil 输入应返回空，得到 %d", len(out))
+	}
+	if out := merge([][]Result{{}, {}}); len(out) != 0 {
+		t.Fatalf("全空桶应返回空，得到 %d", len(out))
+	}
+}
+
+// 并发跑多轮，配合 -race 抓 collect 的数据竞争。
+func TestCollectConcurrentRounds(t *testing.T) {
+	for round := 0; round < 20; round++ {
+		ch := make(chan siteItem, 4)
+		for i := 0; i < 4; i++ {
+			go func(i int) {
+				ch <- siteItem{idx: i, res: []Result{{Site: "s"}}}
+			}(i)
+		}
+		got := collect(context.Background(), ch, 4, 5*time.Millisecond)
+		close(ch)
+		if len(got) != 4 {
+			t.Fatalf("第 %d 轮桶数量应为 4，得到 %d", round, len(got))
+		}
+	}
+}

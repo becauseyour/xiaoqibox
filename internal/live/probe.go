@@ -244,8 +244,11 @@ func looksPlayable(textHead string, raw []byte, contentType string) bool {
 	if len(raw) > 3 && raw[0] == 'F' && raw[1] == 'L' && raw[2] == 'V' {
 		return true
 	}
-	// MP4 的 ftyp box
-	if len(raw) > 12 && string(raw[4:8]) == "ftyp" {
+	// MP4 的 ftyp box：第 4~7 字节是 "ftyp"，这个 box 固定 12 字节以上。
+	// 边界必须是 >= 8（够读 8 个字节）而不是 > 12——标准的 12 字节
+	// ftypisom 头刚好等于 12，写成 > 12 会把它漏掉，正常 MP4 线路
+	// 被误判成不可用。
+	if len(raw) >= 8 && string(raw[4:8]) == "ftyp" {
 		return true
 	}
 	return false

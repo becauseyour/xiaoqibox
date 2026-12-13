@@ -15,6 +15,10 @@ import (
 	"time"
 )
 
+// defaultDockerImage 借容器执行脚本时的兜底镜像。
+// 必须在 node 之外自带 python3，否则 Python 脚本一样跑不起来。
+const defaultDockerImage = "node:22-alpine"
+
 // Lang 脚本语言。
 const (
 	LangJS = "js"
@@ -51,6 +55,13 @@ type Runtime struct {
 	timeout  time.Duration
 	mu       sync.Mutex
 	initOnce bool
+
+	// execMu 保护下面的解释器查找缓存
+	execMu sync.Mutex
+	// binChecked/binPath 缓存解释器查找结果（启动后 PATH 不会变，
+	// 而聚合首页会并发起十几个脚本进程，没必要每次重扫 PATH）
+	binChecked map[string]bool
+	binPath    map[string]string
 }
 
 // Config 运行时配置。
@@ -74,13 +85,21 @@ func NewRuntime(cfg Config) *Runtime {
 	if cfg.PyBin == "" {
 		cfg.PyBin = "python3"
 	}
+	// 借容器执行时，解释器在容器里，宿主机查不到也无所谓；
+	// 所以只要配了 docker 就把镜像默认上，否刚「没设 XQ_SPIDER_IMAGE」会静默
+	// 退化成「没有 node 解释器」，配了 docker 等于白配。
+	if strings.TrimSpace(cfg.DockerBin) != "" && strings.TrimSpace(cfg.Image) == "" {
+		cfg.Image = defaultDockerImage
+	}
 	return &Runtime{
-		dir:     cfg.Dir,
-		nodeBin: cfg.NodeBin,
-		pyBin:   cfg.PyBin,
-		docker:  cfg.DockerBin,
-		image:   cfg.Image,
-		timeout: cfg.Timeout,
+		dir:        cfg.Dir,
+		nodeBin:    cfg.NodeBin,
+		pyBin:      cfg.PyBin,
+		docker:     cfg.DockerBin,
+		image:      cfg.Image,
+		timeout:    cfg.Timeout,
+		binChecked: map[string]bool{},
+		binPath:    map[string]string{},
 	}
 }
 
@@ -206,7 +225,17 @@ func (r *Runtime) Run(ctx context.Context, lang, script, method string, params, 
 		"PYTHONUNBUFFERED=1",
 	)
 	if p, ok := r.interpreter(lang); ok {
+		// exec.CommandContext 的取消默认只杀直接子进程。node/python 自己会 fork
+		// 子进程，光杀父进程会留下孤儿继续跑（超时后重启又叠一层），所以让脚本
+		// 单独成组，超时时整组一起收掉。
 		cmd = exec.CommandContext(cctx, p, scriptPath)
+		cmd.SysProcAttr = procGroupAttr()
+		cmd.Cancel = func() error {
+			if cmd.Process == nil {
+				return nil
+			}
+			return killProcessGroup(cmd.Process.Pid)
+		}
 		cmd.Dir = filepath.Join(r.dir, "sdk")
 		cmd.Env = env
 	} else if r.docker != "" && r.image != "" {
@@ -266,15 +295,35 @@ func (r *Runtime) Run(ctx context.Context, lang, script, method string, params, 
 }
 
 // interpreter 返回本机可用的解释器路径。
+//
+// 结果缓存起来：exec.LookPath 每次都要扫一遍 PATH，而聚合首页会并发起十几个
+// 脚本进程；PATH 在进程生命周期内不会变，没必要反复查。
+// 缓存的是「查过了」，不是「查到了」——没装解释器也会记住，避免每次调用都扫盘。
 func (r *Runtime) interpreter(lang string) (string, bool) {
 	bin := r.pyBin
 	if lang == LangJS {
 		bin = r.nodeBin
 	}
-	if p, err := exec.LookPath(bin); err == nil {
-		return p, true
+	r.execMu.Lock()
+	defer r.execMu.Unlock()
+	if r.binChecked == nil {
+		r.binChecked = map[string]bool{}
+		r.binPath = map[string]string{}
 	}
-	return "", false
+	if r.binChecked[bin] {
+		p, ok := r.binPath[bin]
+		return p, ok
+	}
+	p, err := exec.LookPath(bin)
+	r.binChecked[bin] = true
+	if err != nil {
+		return "", false
+	}
+	if r.binPath == nil {
+		r.binPath = map[string]string{}
+	}
+	r.binPath[bin] = p
+	return p, true
 }
 
 // HasRuntime 报告本机是否具备解释器。

@@ -4,19 +4,44 @@ import "strings"
 
 // LiveSource 直播源（一条 M3U 地址）。
 type LiveSource struct {
-	ID          int64
-	Name        string
-	URL         string
-	EPG         string // XMLTV 节目单地址，可留空
-	Enabled     bool
-	Builtin     bool
-	Sort        int
-	IntervalMin int // 独自的更新间隔（分钟），0 表示跟随全局
-	CreatedAt   int64
+	ID           int64
+	Name         string
+	URL          string
+	EPG          string // XMLTV 节目单地址，可留空
+	Enabled      bool
+	Builtin      bool
+	Sort         int
+	IntervalMin  int   // 独自的更新间隔（分钟），0 表示跟随全局
+	URLChangedAt int64 // 地址最后一次被修改的时间（Unix 秒），0 = 从未改过
+	CreatedAt    int64
 }
 
-// DefaultLiveSources 内置直播源。
+const liveCols = `id,name,url,epg,enabled,builtin,sort,interval_minutes,url_changed_at,created_at`
+
+func scanLive(sc interface {
+	Scan(dest ...any) error
+}) (*LiveSource, error) {
+	var x LiveSource
+	var en, bi int
+	if err := sc.Scan(&x.ID, &x.Name, &x.URL, &x.EPG, &en, &bi,
+		&x.Sort, &x.IntervalMin, &x.URLChangedAt, &x.CreatedAt); err != nil {
+		return nil, err
+	}
+	x.Enabled, x.Builtin = en == 1, bi == 1
+	return &x, nil
+}
+
+// DefaultLiveSources 内置直播源（新建库时的默认值）。
 var DefaultLiveSources = []string{
+	"https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/result.m3u",
+	"https://www.iyouhun.com/tv/zb",
+	"https://sub.ottiptv.cc/douyuyqk.m3u",
+}
+
+// legacyDefaultLiveSources 旧版内置直播源。
+// 升级时只替换「地址仍是这些旧默认值」的内置源——管理员手动改过的地址一律不动，
+// 避免升级把用户自己的配置覆盖掉。
+var legacyDefaultLiveSources = []string{
 	"https://raw.githubusercontent.com/vbskycn/iptv/master/tv/iptv4.m3u",
 	"https://raw.githubusercontent.com/akiralereal/iptv/main/IPTV.m3u",
 	"https://raw.githubusercontent.com/akiralereal/iptv/main/IPTV-overseas.m3u",
@@ -30,19 +55,16 @@ const liveSeededKey = "live_seeded"
 // 老库（没有标记但已有内置源）只补标记，不重复插入。
 func (s *Store) SeedLiveSources() error {
 	if s.Setting(liveSeededKey, "") == "1" {
-		return nil
+		// 已播种过的库：把仍指向旧默认地址的内置源换成新默认地址。
+		return s.upgradeDefaultLiveSources()
 	}
 	var n int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM live_sources WHERE builtin=1`).Scan(&n); err != nil {
 		return err
 	}
 	if n == 0 {
-		names := []string{"内置源-1", "内置源-2", "内置源-3"}
 		for i, u := range DefaultLiveSources {
-			nm := names[i]
-			if i >= len(names) {
-				nm = "内置源-" + string(rune('0'+i))
-			}
+			nm := "内置源-" + itoaInt(i+1)
 			if _, err := s.db.Exec(
 				`INSERT OR IGNORE INTO live_sources(name,url,epg,enabled,builtin,sort,interval_minutes,created_at)
 				 VALUES(?,?,?,1,1,?,0,?)`, nm, u, "", i, now()); err != nil {
@@ -53,9 +75,56 @@ func (s *Store) SeedLiveSources() error {
 	return s.SetSetting(liveSeededKey, "1")
 }
 
+// upgradeDefaultLiveSources 把仍指向旧默认地址的内置源换成新的默认地址。
+//
+// 只在地址与 legacyDefaultLiveSources 完全一致时才替换，因此：
+//   - 管理员手动改过地址的源不会被覆盖；
+//   - 管理员删掉的内置源不会被重新插回来（这里只 UPDATE，不 INSERT）；
+//   - 可重复执行，替换后地址不再属于旧列表，下次启动自动跳过。
+func (s *Store) upgradeDefaultLiveSources() error {
+	idx := make(map[string]int, len(legacyDefaultLiveSources))
+	for i, u := range legacyDefaultLiveSources {
+		idx[u] = i
+	}
+	rows, err := s.db.Query(`SELECT id,url FROM live_sources WHERE builtin=1`)
+	if err != nil {
+		return err
+	}
+	type change struct {
+		id  int64
+		url string
+	}
+	var todo []change
+	for rows.Next() {
+		var id int64
+		var cur string
+		if err := rows.Scan(&id, &cur); err != nil {
+			rows.Close()
+			return err
+		}
+		cur = strings.TrimSpace(cur)
+		if i, ok := idx[cur]; ok && i < len(DefaultLiveSources) && DefaultLiveSources[i] != cur {
+			todo = append(todo, change{id: id, url: DefaultLiveSources[i]})
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, x := range todo {
+		// 同时记下地址变更时间：老库升级后缓存里还是旧源的频道，
+		// 不标记的话新默认源会被「数量骤减」保护拦下，用户看到的还是旧源。
+		if _, err := s.db.Exec(`UPDATE live_sources SET url=?, url_changed_at=? WHERE id=?`,
+			x.url, now(), x.id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ListLiveSources 列出直播源。
 func (s *Store) ListLiveSources(enabledOnly bool) ([]LiveSource, error) {
-	q := `SELECT id,name,url,epg,enabled,builtin,sort,interval_minutes,created_at FROM live_sources`
+	q := `SELECT ` + liveCols + ` FROM live_sources`
 	if enabledOnly {
 		q += ` WHERE enabled=1`
 	}
@@ -67,29 +136,18 @@ func (s *Store) ListLiveSources(enabledOnly bool) ([]LiveSource, error) {
 	defer rows.Close()
 	out := []LiveSource{}
 	for rows.Next() {
-		var x LiveSource
-		var en, bi int
-		if err := rows.Scan(&x.ID, &x.Name, &x.URL, &x.EPG, &en, &bi, &x.Sort, &x.IntervalMin, &x.CreatedAt); err != nil {
+		x, err := scanLive(rows)
+		if err != nil {
 			return nil, err
 		}
-		x.Enabled, x.Builtin = en == 1, bi == 1
-		out = append(out, x)
+		out = append(out, *x)
 	}
 	return out, rows.Err()
 }
 
 // LiveSourceByID 按 ID 查。
 func (s *Store) LiveSourceByID(id int64) (*LiveSource, error) {
-	var x LiveSource
-	var en, bi int
-	err := s.db.QueryRow(
-		`SELECT id,name,url,epg,enabled,builtin,sort,interval_minutes,created_at FROM live_sources WHERE id=?`, id).
-		Scan(&x.ID, &x.Name, &x.URL, &x.EPG, &en, &bi, &x.Sort, &x.IntervalMin, &x.CreatedAt)
-	if err != nil {
-		return nil, err
-	}
-	x.Enabled, x.Builtin = en == 1, bi == 1
-	return &x, nil
+	return scanLive(s.db.QueryRow(`SELECT `+liveCols+` FROM live_sources WHERE id=?`, id))
 }
 
 // AddLiveSource 新增自定义源。intervalMin<=0 表示跟随全局间隔。
@@ -106,6 +164,30 @@ func (s *Store) AddLiveSource(name, url, epg string, enabled bool, intervalMin i
 	_, err := s.db.Exec(
 		`INSERT INTO live_sources(name,url,epg,enabled,builtin,sort,interval_minutes,created_at) VALUES(?,?,?,?,0,?,?,?)`,
 		strings.TrimSpace(name), strings.TrimSpace(url), strings.TrimSpace(epg), en, sort, intervalMin, now())
+	return err
+}
+
+// UpdateLiveSource 修改直播源的名称与 M3U 地址（内置源自定义后也可改）。
+// 名称或地址为空时直接拒绝，避免存进一条不可用的源。
+//
+// 地址变化会记录 url_changed_at：拉取侧据此判断「缓存是改地址之前拉的」，
+// 从而丢掉旧数据，避免新地址被「数量骤减」保护误判为源站异常。只改名字不动它。
+func (s *Store) UpdateLiveSource(id int64, name, url string) error {
+	name = strings.TrimSpace(name)
+	url = strings.TrimSpace(url)
+	if id <= 0 || name == "" || url == "" {
+		return ErrNotFound
+	}
+	cur, err := s.LiveSourceByID(id)
+	if err != nil {
+		return err
+	}
+	if cur.URL == url {
+		_, err = s.db.Exec(`UPDATE live_sources SET name=? WHERE id=?`, name, id)
+		return err
+	}
+	_, err = s.db.Exec(`UPDATE live_sources SET name=?, url=?, url_changed_at=? WHERE id=?`,
+		name, url, now(), id)
 	return err
 }
 

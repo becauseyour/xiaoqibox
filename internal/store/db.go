@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS live_sources (
   builtin    INTEGER NOT NULL DEFAULT 0,
   sort       INTEGER NOT NULL DEFAULT 0,
   interval_minutes INTEGER NOT NULL DEFAULT 0,
+  url_changed_at INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
 

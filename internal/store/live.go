@@ -1,6 +1,13 @@
 package store
 
-import "strings"
+import (
+	"errors"
+	"strings"
+)
+
+// ErrNameExists 直播源名称重复（name 上有 UNIQUE 约束）。
+// 单独区分出来，管理端才能提示「名字已被占用」，而不是含糊的「保存失败」。
+var ErrNameExists = errors.New("同名直播源已存在")
 
 // LiveSource 直播源（一条 M3U 地址）。
 type LiveSource struct {
@@ -164,7 +171,7 @@ func (s *Store) AddLiveSource(name, url, epg string, enabled bool, intervalMin i
 	_, err := s.db.Exec(
 		`INSERT INTO live_sources(name,url,epg,enabled,builtin,sort,interval_minutes,created_at) VALUES(?,?,?,?,0,?,?,?)`,
 		strings.TrimSpace(name), strings.TrimSpace(url), strings.TrimSpace(epg), en, sort, intervalMin, now())
-	return err
+	return wrapNameErr(err)
 }
 
 // UpdateLiveSource 修改直播源的名称与 M3U 地址（内置源自定义后也可改）。
@@ -188,10 +195,18 @@ func (s *Store) UpdateLiveSource(id int64, name, url string) error {
 	// 真正的空地址由上面的 TrimSpace 判空拦住，这里不再动原文。
 	if cur.URL == url {
 		_, err = s.db.Exec(`UPDATE live_sources SET name=? WHERE id=?`, name, id)
-		return err
+		return wrapNameErr(err)
 	}
 	_, err = s.db.Exec(`UPDATE live_sources SET name=?, url=?, url_changed_at=? WHERE id=?`,
 		name, url, now(), id)
+	return wrapNameErr(err)
+}
+
+// wrapNameErr 把 SQLite 的名称唯一约束错误翻成 ErrNameExists。
+func wrapNameErr(err error) error {
+	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed") {
+		return ErrNameExists
+	}
 	return err
 }
 

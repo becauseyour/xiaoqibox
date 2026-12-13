@@ -40,6 +40,7 @@ func (s *Store) Migrate() error {
 	if err := s.addColumns("subscriptions", []struct{ name, def string }{
 		{"aliases", "TEXT NOT NULL DEFAULT ''"},
 		{"owner_id", "INTEGER NOT NULL DEFAULT 0"},
+		{"home_site", "TEXT NOT NULL DEFAULT ''"},
 	}); err != nil {
 		return err
 	}

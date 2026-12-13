@@ -99,6 +99,7 @@ CREATE TABLE IF NOT EXISTS subscriptions (
   sites      TEXT    NOT NULL DEFAULT '',
   live_ids   TEXT    NOT NULL DEFAULT '',
   aliases    TEXT    NOT NULL DEFAULT '',
+  home_site  TEXT    NOT NULL DEFAULT '',
   enabled    INTEGER NOT NULL DEFAULT 1,
   owner_id   INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL

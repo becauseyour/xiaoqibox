@@ -45,3 +45,24 @@ func TestCleanAlias(t *testing.T) {
 		t.Fatalf("超长别名应截到 40 字，实际 %d", n)
 	}
 }
+
+func TestCleanHomeSite(t *testing.T) {
+	cases := []struct {
+		name  string
+		home  string
+		sites string
+		want  string
+	}{
+		{"不固定", "", "甲,乙", ""},
+		{"全部源时可任意首页", "丙", "", "丙"},
+		{"在选中源内", "乙", "甲,乙,丙", "乙"},
+		{"不在选中源内", "丁", "甲,乙,丙", ""},
+		{"去空白", "  乙  ", "甲,乙", "乙"},
+		{"带控制字符", "乙\n丙", "", "乙 丙"},
+	}
+	for _, c := range cases {
+		if got := cleanHomeSite(c.home, c.sites); got != c.want {
+			t.Errorf("%s: cleanHomeSite(%q,%q)=%q, want %q", c.name, c.home, c.sites, got, c.want)
+		}
+	}
+}

@@ -19,6 +19,7 @@ type Subscription struct {
 	Sites     string // 影视源名称，逗号分隔；空 = 全部启用的影视源
 	LiveIDs   string // 直播源 ID，逗号分隔；空 = 全部启用的直播源
 	Aliases   string // JSON：{"sites":{"原名":"别名"},"lives":{"12":"别名"}}
+	HomeSite  string // 固定首页的影视源原名；空 = 用客户端默认（sites 第一个）
 	Enabled   bool
 	OwnerID   int64
 	CreatedAt int64
@@ -34,7 +35,7 @@ type SubAliases struct {
 	Lives map[string]string `json:"lives,omitempty"`
 }
 
-const subCols = `id,name,slug,sites,live_ids,aliases,enabled,owner_id,created_at`
+const subCols = `id,name,slug,sites,live_ids,aliases,home_site,enabled,owner_id,created_at`
 
 func scanSub(sc interface {
 	Scan(dest ...any) error
@@ -42,7 +43,7 @@ func scanSub(sc interface {
 	var x Subscription
 	var en int
 	if err := sc.Scan(&x.ID, &x.Name, &x.Slug, &x.Sites, &x.LiveIDs, &x.Aliases,
-		&en, &x.OwnerID, &x.CreatedAt); err != nil {
+		&x.HomeSite, &en, &x.OwnerID, &x.CreatedAt); err != nil {
 		return nil, err
 	}
 	x.Enabled = en == 1
@@ -145,16 +146,17 @@ func (s *Store) SaveSubscription(x *Subscription) error {
 	sites := CleanList(x.Sites)
 	lives := CleanList(x.LiveIDs)
 	aliases := normalizeAliases(x.Aliases)
+	home := cleanHomeSite(x.HomeSite, sites)
 	if x.ID > 0 {
 		_, err := s.db.Exec(
-			`UPDATE subscriptions SET name=?, slug=?, sites=?, live_ids=?, aliases=?, enabled=? WHERE id=?`,
-			strings.TrimSpace(x.Name), slug, sites, lives, aliases, en, x.ID)
+			`UPDATE subscriptions SET name=?, slug=?, sites=?, live_ids=?, aliases=?, home_site=?, enabled=? WHERE id=?`,
+			strings.TrimSpace(x.Name), slug, sites, lives, aliases, home, en, x.ID)
 		return err
 	}
 	_, err := s.db.Exec(
-		`INSERT INTO subscriptions(name,slug,sites,live_ids,aliases,enabled,owner_id,created_at)
-		 VALUES(?,?,?,?,?,?,?,?)`,
-		strings.TrimSpace(x.Name), slug, sites, lives, aliases, en, x.OwnerID, now())
+		`INSERT INTO subscriptions(name,slug,sites,live_ids,aliases,home_site,enabled,owner_id,created_at)
+		 VALUES(?,?,?,?,?,?,?,?,?)`,
+		strings.TrimSpace(x.Name), slug, sites, lives, aliases, home, en, x.OwnerID, now())
 	return err
 }
 
@@ -255,6 +257,27 @@ func BuildAliases(sites, lives map[string]string) string {
 		return ""
 	}
 	return string(b)
+}
+
+// cleanHomeSite 校验固定首页源：
+//   - 空值表示用客户端默认（不固定）；
+//   - 若方案指定了影视源（sites 非空），首页源必须在这批源里，否则设了也不会生效，直接清空；
+//   - 源名复用别名清洗规则，去掉控制字符、限长。
+func cleanHomeSite(home, sites string) string {
+	home = cleanAlias(home)
+	if home == "" {
+		return ""
+	}
+	picked := splitList(sites)
+	if len(picked) == 0 {
+		return home // 未挑源=全部，任意源都可作首页
+	}
+	for _, name := range picked {
+		if name == home {
+			return home
+		}
+	}
+	return ""
 }
 
 // normalizeAliases 校验库里的 JSON；坏数据直接清空，避免每次解析都失败。

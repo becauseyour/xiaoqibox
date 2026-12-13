@@ -173,6 +173,27 @@ func (s *Server) liveSourceNames(sub *store.Subscription) []string {
 	return names
 }
 
+// putHomeFirst 把名为 home 的影视源提到列表首位，保持其余顺序不变。
+// 找不到（源已删除或不在本方案内）时原样返回，避免客户端首页落到错误的源。
+func putHomeFirst(sites []store.Site, home string) []store.Site {
+	if home == "" || len(sites) < 2 {
+		return sites
+	}
+	for i, x := range sites {
+		if x.Name == home {
+			if i == 0 {
+				return sites
+			}
+			out := make([]store.Site, 0, len(sites))
+			out = append(out, sites[i])
+			out = append(out, sites[:i]...)
+			out = append(out, sites[i+1:]...)
+			return out
+		}
+	}
+	return sites
+}
+
 // buildTVBoxConfig 生成 TVBox / 影视仓 / OK影视 / 猫影视 通用的配置文件。
 // sub 为 nil 时输出全部启用的源（默认地址 /tvbox/config.json）。
 func (s *Server) buildTVBoxConfig(u *store.User, sub *store.Subscription) map[string]any {
@@ -194,6 +215,13 @@ func (s *Server) buildTVBoxConfig(u *store.User, sub *store.Subscription) map[st
 		}
 		sites = append(sites, x)
 	}
+	// 固定首页：把设为首页的源提到首位。TVBox / 影视仓 / OK影视 / 猫影视
+	// 加载配置后默认展示 sites[0]，因此排第一即可让客户端首页显示它。
+	home := ""
+	if sub != nil {
+		home = strings.TrimSpace(sub.HomeSite)
+	}
+	sites = putHomeFirst(sites, home)
 	siteList := make([]map[string]any, 0, len(sites))
 	for i, x := range sites {
 		show := x.Name
@@ -343,6 +371,7 @@ func (s *Server) handleAdminSubs(c *Ctx) {
 		store.Subscription
 		SiteNamesShow string
 		LiveNamesShow string
+		HomeShow      string
 		OwnerName     string
 		TVBoxURL      string
 		M3UURL        string
@@ -368,6 +397,13 @@ func (s *Server) handleAdminSubs(c *Ctx) {
 			v.SiteNamesShow = strings.Join(ns, "、")
 		} else {
 			v.SiteNamesShow = "全部影视源"
+		}
+		if home := strings.TrimSpace(sub.HomeSite); home != "" {
+			if a := strings.TrimSpace(sub.AliasMap().Sites[home]); a != "" {
+				v.HomeShow = a
+			} else {
+				v.HomeShow = home
+			}
 		}
 		if ids := sub.LiveSourceIDs(); len(ids) > 0 {
 			al := sub.AliasMap().Lives
@@ -432,11 +468,14 @@ func (s *Server) handleAdminSubs(c *Ctx) {
 	}
 	sp, lp := s.pickLists(edit)
 	editSites, editLives := []string{}, []int64{}
+	homeSite := ""
 	if edit != nil {
 		editSites, editLives = edit.SiteNames(), edit.LiveSourceIDs()
+		homeSite = strings.TrimSpace(edit.HomeSite)
 	}
 
 	data := map[string]any{
+		"HomeSite":   homeSite,
 		"Subs":       views,
 		"Total":      len(views),
 		"DefaultURL": base + "/tvbox/config.json?token=" + tok,
@@ -463,12 +502,13 @@ func (s *Server) handleAdminSubSave(c *Ctx) {
 		return
 	}
 	sub := &store.Subscription{
-		ID:      id,
-		Name:    name,
-		Slug:    c.Form("slug"),
-		Sites:   strings.Join(c.R.Form["sites"], ","),
-		LiveIDs: strings.Join(c.R.Form["lives"], ","),
-		Enabled: c.Form("enabled") == "1",
+		ID:       id,
+		Name:     name,
+		Slug:     c.Form("slug"),
+		Sites:    strings.Join(c.R.Form["sites"], ","),
+		LiveIDs:  strings.Join(c.R.Form["lives"], ","),
+		HomeSite: c.Form("home_site"),
+		Enabled:  c.Form("enabled") == "1",
 	}
 	// 编辑时保留原有归属，避免把用户方案改成全局
 	if id > 0 {
@@ -529,13 +569,14 @@ func (s *Server) handleMeSubSave(c *Ctx) {
 		}
 	}
 	sub := &store.Subscription{
-		ID:      id,
-		Name:    name,
-		Slug:    c.Form("slug"),
-		Sites:   strings.Join(c.R.Form["sites"], ","),
-		LiveIDs: strings.Join(c.R.Form["lives"], ","),
-		Enabled: true,
-		OwnerID: c.User.ID,
+		ID:       id,
+		Name:     name,
+		Slug:     c.Form("slug"),
+		Sites:    strings.Join(c.R.Form["sites"], ","),
+		LiveIDs:  strings.Join(c.R.Form["lives"], ","),
+		HomeSite: c.Form("home_site"),
+		Enabled:  true,
+		OwnerID:  c.User.ID,
 	}
 	if id > 0 {
 		// 编辑已有方案时保留原归属：管理员改全局方案不能把它变成自己的私有方案
@@ -585,6 +626,7 @@ type meSubView struct {
 	M3UURL    string
 	SiteCount int
 	LiveCount int
+	HomeShow  string
 }
 
 // mySubViews 组装「我的」页的方案列表：全局的只读，自己的可编辑。
@@ -597,12 +639,20 @@ func (s *Server) mySubViews(u *store.User) []meSubView {
 		if !x.Enabled && x.OwnerID != u.ID {
 			continue // 全局方案停用后不再出现
 		}
-		out = append(out, meSubView{
+		item := meSubView{
 			ID: x.ID, Name: x.Name, Slug: x.Slug, Owner: x.OwnerID == u.ID,
 			TVBoxURL:  base + "/sub/" + url.PathEscape(x.Slug) + ".json?token=" + tok,
 			M3UURL:    base + "/sub/" + url.PathEscape(x.Slug) + ".m3u?token=" + tok,
 			SiteCount: x.SiteCount, LiveCount: x.LiveCount,
-		})
+		}
+		if home := strings.TrimSpace(x.HomeSite); home != "" {
+			if a := strings.TrimSpace(x.AliasMap().Sites[home]); a != "" {
+				item.HomeShow = a
+			} else {
+				item.HomeShow = home
+			}
+		}
+		out = append(out, item)
 	}
 	return out
 }

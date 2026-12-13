@@ -212,11 +212,14 @@ func (s *Server) handleMe(c *Ctx) {
 	}
 	sp, lp := s.pickLists(edit)
 	editSites, editLives := []string{}, []int64{}
+	homeSite := ""
 	if edit != nil {
 		editSites, editLives = edit.SiteNames(), edit.LiveSourceIDs()
+		homeSite = strings.TrimSpace(edit.HomeSite)
 	}
 
 	data := map[string]any{
+		"HomeSite":      homeSite,
 		"History":       hist,
 		"Favs":          favs,
 		"MySubs":        s.mySubViews(c.User),

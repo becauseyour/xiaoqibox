@@ -36,12 +36,23 @@
       <input type="file" name="files" accept=".js,.py" multiple required>
       <button class="btn primary" type="submit">上传导入</button>
     </form>
-    <form method="post" action="/admin/spiders/github-import" class="import-box">
-      <h3>GitHub 批量导入</h3>
-      <p class="muted small">支持仓库、目录、单文件、raw / jsdelivr 链接。自动跳过 SDK 文件，读取脚本里的 <code>@name</code> 作为名称。</p>
-      <input type="url" name="repo" placeholder="https://github.com/owner/repo/tree/main/js" required>
-      <button class="btn primary" type="submit">拉取并导入</button>
-    </form>
+    <div class="import-box github-box">
+      <h3>GitHub 浏览导入</h3>
+      <p class="muted small">输入仓库地址逐层浏览：点开文件夹看分类，勾选脚本后导入。支持单选 / 多选、跨目录累积勾选。支持仓库、目录、单文件、raw / jsdelivr 链接。</p>
+      <div class="gh-bar">
+        <input type="url" id="gh-repo" placeholder="https://github.com/owner/repo/tree/main/js">
+        <button class="btn primary" type="button" id="gh-browse">浏览</button>
+      </div>
+      <div class="gh-crumb muted small" id="gh-crumb"></div>
+      <div class="gh-loading muted small" id="gh-loading" hidden>正在读取目录…</div>
+      <div class="gh-tree" id="gh-tree"></div>
+      <div class="gh-actions" id="gh-actions" hidden>
+        <label class="gh-checkall"><input type="checkbox" id="gh-all"> 全选当前脚本</label>
+        <button class="btn primary tiny" type="button" id="gh-import">导入选中</button>
+        <span class="muted small" id="gh-tip"></span>
+      </div>
+      <div class="gh-result" id="gh-result"></div>
+    </div>
   </div>
 </section>
 
@@ -186,6 +197,156 @@
         alert('请求失败：' + err.message);
       });
   });
+
+  // ---- GitHub 分层浏览 / 单选多选导入 ----
+  var ghRepo = document.getElementById('gh-repo');
+  var ghBrowse = document.getElementById('gh-browse');
+  var ghCrumb = document.getElementById('gh-crumb');
+  var ghLoading = document.getElementById('gh-loading');
+  var ghTree = document.getElementById('gh-tree');
+  var ghActions = document.getElementById('gh-actions');
+  var ghAll = document.getElementById('gh-all');
+  var ghImport = document.getElementById('gh-import');
+  var ghTip = document.getElementById('gh-tip');
+  var ghResult = document.getElementById('gh-result');
+  if (ghRepo && ghBrowse && ghTree) {
+    // selected 用对象当集合，切换目录时不清空，支持跨目录多选。
+    var ghState = { repo: '', base: '', path: '', selected: Object.create(null), result: null };
+
+    function ghSetLoading(on) {
+      ghLoading.hidden = !on;
+      ghBrowse.disabled = !!on;
+    }
+    function ghMsg(html, isErr) {
+      ghResult.innerHTML = html ? '<div class="alert ' + (isErr ? 'err' : 'ok') + '">' + html + '</div>' : '';
+    }
+    function ghParts(p) {
+      return String(p || '').split('/').filter(Boolean);
+    }
+    function ghUpdateTip() {
+      var n = Object.keys(ghState.selected).length;
+      ghTip.textContent = n ? ('已选 ' + n + ' 个脚本') : '';
+    }
+    function ghSyncAll() {
+      var files = (ghState.result && ghState.result.files) || [];
+      ghAll.checked = files.length > 0 && files.every(function (f) { return ghState.selected[f.path]; });
+    }
+    function renderCrumb(res) {
+      var parts = ghParts(res.path);
+      var html = '<a href="javascript:;" data-gh-path="__root__">' + esc(res.owner + '/' + res.repo) + '</a>';
+      var acc = '';
+      parts.forEach(function (seg) {
+        acc = acc ? acc + '/' + seg : seg;
+        html += ' <span class="gh-sep">/</span> <a href="javascript:;" data-gh-path="' + esc(acc) + '">' + esc(seg) + '</a>';
+      });
+      ghCrumb.innerHTML = html;
+    }
+    function renderTree(res) {
+      var dirs = res.dirs || [], files = res.files || [];
+      var html = '';
+      if (!dirs.length && !files.length) {
+        html = '<p class="muted small">这个目录里没有可导入的脚本。</p>';
+      } else {
+        if (dirs.length) {
+          html += '<div class="gh-group-title">文件夹</div><div class="gh-dirs">';
+          dirs.forEach(function (d) {
+            html += '<button type="button" class="gh-dir" data-gh-path="' + esc(d.path) + '">[目录] ' + esc(d.name) + '</button>';
+          });
+          html += '</div>';
+        }
+        if (files.length) {
+          html += '<div class="gh-group-title">脚本文件</div><div class="gh-files">';
+          files.forEach(function (f) {
+            var checked = ghState.selected[f.path] ? ' checked' : '';
+            html += '<label class="gh-file"><input type="checkbox" class="gh-file-cb" value="' + esc(f.path) + '"' + checked + '>' +
+              '<span class="gh-file-name">' + esc(f.name) + '</span>' +
+              '<span class="muted gh-file-path">' + esc(f.path) + '</span></label>';
+          });
+          html += '</div>';
+        }
+      }
+      ghTree.innerHTML = html;
+      ghActions.hidden = files.length === 0;
+      ghSyncAll();
+      ghUpdateTip();
+    }
+    function doBrowse(path) {
+      var raw = ghRepo.value.trim();
+      if (!raw) { ghMsg('请先输入 GitHub 地址', true); return; }
+      ghSetLoading(true);
+      ghMsg('');
+      var q = new URLSearchParams();
+      q.set('repo', raw);
+      q.set('path', path || '');
+      fetch('/admin/spiders/github-browse?' + q.toString())
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (!d.ok) { ghMsg(esc(d.msg || '浏览失败'), true); return; }
+          var res = d.result;
+          ghState.repo = raw;
+          ghState.base = res.base || raw;
+          ghState.path = res.path || '';
+          ghState.result = res;
+          renderCrumb(res);
+          renderTree(res);
+        })
+        .catch(function (e) { ghMsg('请求失败：' + esc(e.message), true); })
+        .then(function () { ghSetLoading(false); });
+    }
+
+    ghBrowse.addEventListener('click', function () { doBrowse(''); });
+    ghRepo.addEventListener('keydown', function (e) { if (e.key === 'Enter') doBrowse(''); });
+    ghCrumb.addEventListener('click', function (e) {
+      var a = e.target.closest('[data-gh-path]');
+      if (!a) return;
+      doBrowse(a.getAttribute('data-gh-path') || '');
+    });
+    ghTree.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-gh-path]');
+      if (b) doBrowse(b.getAttribute('data-gh-path') || '');
+    });
+    ghTree.addEventListener('change', function (e) {
+      var cb = e.target.closest('.gh-file-cb');
+      if (!cb) return;
+      if (cb.checked) ghState.selected[cb.value] = true;
+      else delete ghState.selected[cb.value];
+      ghSyncAll();
+      ghUpdateTip();
+    });
+    ghAll.addEventListener('change', function () {
+      var files = (ghState.result && ghState.result.files) || [];
+      files.forEach(function (f) {
+        if (ghAll.checked) ghState.selected[f.path] = true;
+        else delete ghState.selected[f.path];
+      });
+      var cbs = ghTree.querySelectorAll('.gh-file-cb');
+      for (var i = 0; i < cbs.length; i++) cbs[i].checked = ghAll.checked;
+      ghUpdateTip();
+    });
+    ghImport.addEventListener('click', function () {
+      var paths = Object.keys(ghState.selected);
+      if (!paths.length) { ghMsg('请至少勾选一个脚本', true); return; }
+      ghImport.disabled = true;
+      var original = ghImport.textContent;
+      ghImport.textContent = '导入中…';
+      var fd = new FormData();
+      fd.append('repo', ghState.base || ghState.repo);
+      paths.forEach(function (p) { fd.append('paths', p); });
+      fetch('/admin/spiders/github-import-selected', { method: 'POST', body: fd })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (!d.ok) { ghMsg(esc(d.msg || '导入失败'), true); return; }
+          ghMsg('成功导入 ' + (d.added || 0) + ' 个，更新 ' + (d.updated || 0) + ' 个。' +
+            '<button type="button" class="btn tiny" id="gh-reload">刷新列表</button>', false);
+          var reload = document.getElementById('gh-reload');
+          if (reload) reload.addEventListener('click', function () { location.reload(); });
+          ghState.selected = Object.create(null);
+          renderTree(ghState.result || { dirs: [], files: [] });
+        })
+        .catch(function (e) { ghMsg('请求失败：' + esc(e.message), true); })
+        .then(function () { ghImport.disabled = false; ghImport.textContent = original; });
+    });
+  }
 })();
 </script>
 {{end}}

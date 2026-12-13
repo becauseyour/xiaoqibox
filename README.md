@@ -133,19 +133,25 @@ docker compose up -d
 | 启用 / 停用 | 停用后立刻从首页、搜索、订阅里消失，不用删 |
 | 成为独立影视源 | 保存后就是一个源，和采集站并列出现在首页、搜索结果里，也能通过 TVBox 接口给 OK影视用 |
 | 本地上传 | 一次选多个 `.js` / `.py` 文件导入；自动读取脚本头部 `@name` 命名，同名覆盖更新 |
-| GitHub 批量导入 | 填仓库 / 目录 / 单文件地址（含 raw、jsdelivr 链接）批量拉取；GitHub 受限时自动走 jsdelivr / gh-proxy 镜像，跳过 SDK 文件 |
+| GitHub 浏览导入 | 填地址后逐层浏览目录：文件夹可点开，脚本支持单选 / 多选（可跨目录累积勾选），勾选后导入；GitHub API 受限时自动走 jsdelivr 兜底，跳过 SDK 文件 |
 | 检测更新 | 对 GitHub 来源的脚本并发比对远程指纹，发现新版可一键更新到本地 |
 
-**批量导入怎么用**：后台 → 爬虫 → 「批量导入」。GitHub 支持这几种写法：
+**GitHub 导入怎么用**：后台 → 爬虫 → 「批量导入」→ GitHub 浏览导入。
 
-```
-https://github.com/owner/repo                    ← 整个仓库
-https://github.com/owner/repo/tree/main/spiders  ← 某个目录
-https://github.com/owner/repo/blob/main/a.js     ← 单个文件
-https://raw.githubusercontent.com/owner/repo/main/a.js  ← raw 直链
-```
+1. 粘贴地址点「浏览」。支持仓库、目录、单文件、raw、jsdelivr 链接；地址里带 `/tree/main/spiders` 会直接进入该目录：
 
-导入后列表里「来源」列会标记 GitHub / 上传 / 手动。点「检测更新」，有变化的脚本后面会出现「立即更新」按钮。
+   ```
+   https://github.com/owner/repo
+   https://github.com/owner/repo/tree/main/spiders
+   https://github.com/owner/repo/blob/main/a.js
+   https://raw.githubusercontent.com/owner/repo/main/a.js
+   ```
+
+2. 页面把「文件夹」和「脚本文件」分开显示：点文件夹进入下一层，面包屑可回到任意层级。
+3. 勾选脚本后点「导入选中」。支持多选，切换目录不会清空已勾选的文件，可以跨目录一次导入。
+4. 导入后列表里「来源」列会标记 GitHub。点「检测更新」，有变化的脚本后面会出现「立即更新」按钮。
+
+国内服务器访问 GitHub API 常被限流，程序会自动改用 jsdelivr 文件树浏览，并按层级拼出完整路径，多层子目录也能正常导入。
 
 **协议一致性**：脚本导出 `home / category / search / detail / play`，handler 签名 `(params, context)`，返回结构（`class`、`list`、`vod_play_sources`、`urls`、`flag`、`parse`）都和 OmniBox 对齐，所以 OmniBox 的 JS/Python 模板基本可以原样粘进来。
 

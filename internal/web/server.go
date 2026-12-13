@@ -284,7 +284,7 @@ func (s *Server) Handler() http.Handler {
 		}
 		var uid int64
 		var denyReason string
-		defer func() { accessLog(r, sw, rid, start, uid, denyReason) }()
+		defer func() { accessLog(r, sw, rid, start, uid, denyReason, s.cfg.TrustProxy) }()
 
 		s.observeHost(r)
 		// 基础安全头
@@ -338,7 +338,7 @@ func (s *Server) Handler() http.Handler {
 			return
 		}
 
-		if rl := s.rateLimitFor(path); rl != nil && !rl.allow(clientIP(r)) {
+		if rl := s.rateLimitFor(path); rl != nil && !rl.allow(clientIP(r, s.cfg.TrustProxy)) {
 			denyReason = "rate-limited"
 			w.Header().Set("Retry-After", "10")
 			s.renderError(w, r, http.StatusTooManyRequests, "请求过于频繁，请稍后再试")

@@ -88,6 +88,8 @@ func (e *testEnv) get(t *testing.T, path string, uid int64) *httptest.ResponseRe
 	t.Helper()
 	r := httptest.NewRequest(http.MethodGet, path, nil)
 	r.Host = "tv.example.com"
+	// 默认当作本机来源：/metrics 只对内网开放，用默认的公网测试地址会 404。
+	r.RemoteAddr = "127.0.0.1:54321"
 	if uid > 0 {
 		r.AddCookie(&http.Cookie{Name: cookieName, Value: e.am.Sign(uid)})
 	}

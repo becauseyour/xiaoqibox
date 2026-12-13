@@ -160,8 +160,3 @@ func RandomPassword(n int) string {
 	}
 	return string(out)
 }
-
-// BasicAuthValue 生成 Basic 头值（用于内部接口，非必须）。
-func BasicAuthValue(user, pass string) string {
-	return "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+pass))
-}

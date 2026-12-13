@@ -332,6 +332,9 @@ http://你的IP:7812/sub/tv.m3u?token=xxxx    ← 纯播放器用这个
 | `XQ_DEBUG` | `0` | 调试模式（等价于把日志级别设为 debug） |
 | `XQ_LOG_LEVEL` | `info` | 日志级别：`debug` / `info` / `warn` / `error` |
 | `XQ_RATE_LIMIT` | `60` | 单个 IP 每分钟允许打到上游的请求数；`0` 关闭限流 |
+| `XQ_TRUST_PROXY` | `0` | 是否信任 `X-Forwarded-For` / `X-Real-IP`。**只有前面挂了自己的反向代理才开**，否则任何人都能伪造 IP 绕过限流和登录锁定 |
+| `XQ_METRICS_PUBLIC` | `0` | 设 `1` 让 `/metrics` 对公网开放 |
+| `XQ_METRICS_TOKEN` | 空 | 非空时可用 `Authorization: Bearer <token>` 访问 `/metrics` |
 | `XQ_IPGEO_URL` | `ip-api.com` | 登录 IP 归属地查询接口，模板里用 `{ip}` 占位，如 `https://ip-api.com/json/{ip}?lang=zh-CN`；留空走默认，内网 IP 不查网 |
 
 ---
@@ -422,8 +425,24 @@ Grafana Agent 上抓：
 路径标签做过模板化（`/sub/{slug}`、`/live/{id}.m3u`），不会因为用户数增长
 把时间序列撑爆。
 
-指标不含用户名、地址或任何请求内容。如果服务暴露在公网，建议在反向代理
-层把 `/metrics` 限制到内网网段。
+指标不含用户名、地址或任何请求内容。
+
+**访问控制**：默认只允许本机与内网来源（回环、`10/8`、`172.16/12`、
+`192.168/16`、链路本地）。公网来源访问会得到 **404**，不暴露端点存在。
+两种放开方式：
+
+```bash
+# 外部 Prometheus 跨公网抓取
+-e XQ_METRICS_TOKEN=随机字符串
+# 抓取端加 Authorization: Bearer 随机字符串
+
+# 或干脆完全公开
+-e XQ_METRICS_PUBLIC=1
+```
+
+判断来源时只看 TCP 对端地址，**不看 `X-Forwarded-For`**——那个头谁都能伪造，
+用它做访问控制等于没做。反代场景下对端是反代自己的内网地址，通常落在上面
+那几个网段里，可以直接抓到。
 
 ---
 

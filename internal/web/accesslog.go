@@ -70,7 +70,7 @@ func requestID(r *http.Request) string {
 // 只记路径不记查询串：订阅接口的 token、搜索关键字都在 query 里，
 // 原样落盘等于把凭据写进日志文件。deny 说明这条请求为何被拒（跨站来源、
 // 需要登录、权限不足等），排查时比单看状态码有用得多。
-func accessLog(r *http.Request, sw *statusWriter, rid string, start time.Time, uid int64, deny string) {
+func accessLog(r *http.Request, sw *statusWriter, rid string, start time.Time, uid int64, deny string, trustProxy bool) {
 	status := sw.status
 	if status == 0 {
 		// handler 没写任何内容就返回，net/http 会补 200。
@@ -86,7 +86,7 @@ func accessLog(r *http.Request, sw *statusWriter, rid string, start time.Time, u
 		"status": status,
 		"bytes":  sw.bytes,
 		"cost":   cost,
-		"ip":     clientIP(r),
+		"ip":     clientIP(r, trustProxy),
 		"rid":    rid,
 	}
 	if uid > 0 {
@@ -128,15 +128,23 @@ func normalizePath(p string) string {
 }
 
 // clientIP 提取客户端 IP，与 Ctx.IP 保持一致的取值顺序。
-func clientIP(r *http.Request) string {
-	if v := r.Header.Get("X-Forwarded-For"); v != "" {
-		if i := strings.IndexByte(v, ','); i >= 0 {
-			return strings.TrimSpace(v[:i])
+// clientIP 取客户端地址。
+//
+// X-Forwarded-For 是客户端可以随便写的头。无条件信任它的后果很直接：
+// 每次请求换一个假 IP，就能同时绕过按 IP 的限流和登录失败锁定，把
+// 5 次锁 10 分钟的防线变成摆设。所以只有显式开启 XQ_TRUST_PROXY
+// （确认前面挂了自己的反向代理）时才读这些头，否则一律用 TCP 对端地址。
+func clientIP(r *http.Request, trustProxy bool) string {
+	if trustProxy {
+		if v := r.Header.Get("X-Forwarded-For"); v != "" {
+			if i := strings.IndexByte(v, ','); i >= 0 {
+				return strings.TrimSpace(v[:i])
+			}
+			return strings.TrimSpace(v)
 		}
-		return strings.TrimSpace(v)
-	}
-	if v := r.Header.Get("X-Real-IP"); v != "" {
-		return v
+		if v := r.Header.Get("X-Real-IP"); v != "" {
+			return strings.TrimSpace(v)
+		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {

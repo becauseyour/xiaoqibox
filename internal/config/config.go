@@ -23,6 +23,10 @@ type Config struct {
 	TrustProxy    bool   // 是否信任 X-Forwarded-* 头（仅反代场景开启）
 	RateLimit     int    // 单 IP 每分钟请求上限，0 表示关闭限流
 
+	// 指标端点访问控制
+	MetricsPublic bool   // 完全公开 /metrics
+	MetricsToken  string // 非空时可用 Bearer token 访问
+
 	// 爬虫运行时
 	SpiderNode   string // node 可执行文件（默认 node）
 	SpiderPython string // python 可执行文件（默认 python3）
@@ -84,6 +88,8 @@ func Load() *Config {
 		LogLevel:      env("XQ_LOG_LEVEL", "info"),
 		TrustProxy:    envBool("XQ_TRUST_PROXY", false),
 		RateLimit:     envIntNonNegative("XQ_RATE_LIMIT", 60),
+		MetricsPublic: envBool("XQ_METRICS_PUBLIC", false),
+		MetricsToken:  strings.TrimSpace(os.Getenv("XQ_METRICS_TOKEN")),
 		SpiderNode:    env("XQ_SPIDER_NODE", "node"),
 		SpiderPython:  env("XQ_SPIDER_PYTHON", "python3"),
 		SpiderDocker:  strings.TrimSpace(os.Getenv("XQ_SPIDER_DOCKER")),

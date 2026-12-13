@@ -79,6 +79,7 @@ func TestRequestIDGeneratesUnique(t *testing.T) {
 }
 
 func TestClientIPPriority(t *testing.T) {
+	// 开启 XQ_TRUST_PROXY 时才读转发头。
 	cases := []struct {
 		name string
 		set  func(*http.Request)
@@ -108,7 +109,7 @@ func TestClientIPPriority(t *testing.T) {
 		r := httptest.NewRequest(http.MethodGet, "/", nil)
 		r.RemoteAddr = "9.9.9.9:1"
 		c.set(r)
-		if got := clientIP(r); got != c.want {
+		if got := clientIP(r, true); got != c.want {
 			t.Fatalf("%s: clientIP = %q，期望 %q", c.name, got, c.want)
 		}
 	}
@@ -117,7 +118,23 @@ func TestClientIPPriority(t *testing.T) {
 func TestClientIPHandlesBareRemoteAddr(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	r.RemoteAddr = "10.0.0.1"
-	if got := clientIP(r); got != "10.0.0.1" {
+	if got := clientIP(r, true); got != "10.0.0.1" {
 		t.Fatalf("无端口时应原样返回，得到 %q", got)
+	}
+}
+
+// 默认不信任 X-Forwarded-For：客户端可以随便写这个头，无条件采信等于
+// 让每次请求换个假 IP，把限流和登录锁定的 5 次门槛直接绕开。
+func TestClientIPIgnoresForwardedHeadersByDefault(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.RemoteAddr = "5.6.7.8:1234"
+	r.Header.Set("X-Forwarded-For", "1.1.1.1")
+	r.Header.Set("X-Real-IP", "2.2.2.2")
+
+	if got := clientIP(r, false); got != "5.6.7.8" {
+		t.Fatalf("未开启信任代理时应使用 TCP 对端地址，得到 %q", got)
+	}
+	if got := clientIP(r, true); got != "1.1.1.1" {
+		t.Fatalf("开启后应使用 X-Forwarded-For 第一个地址，得到 %q", got)
 	}
 }

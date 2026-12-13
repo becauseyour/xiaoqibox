@@ -12,6 +12,11 @@
 - 非幂等请求增加 Origin / Referer 同源校验，配合 `Sec-Fetch-Site`，
   挡掉跨站伪造提交。反代下只比较主机名。
 - 新增按 IP 的令牌桶限流，保护会打上游的接口（默认 60 次/分）。
+- 修复 IP 伪造绕过：`clientIP` 原先无条件采信 `X-Forwarded-For`，任何人
+  每次请求换一个假 IP 即可同时绕过限流与登录失败锁定。现在只有
+  `XQ_TRUST_PROXY=1`（确认前面挂了自己的反代）时才读转发头。
+- `/metrics` 默认只对内网与本机开放，公网来源返回 404。
+  `XQ_METRICS_TOKEN` 可下发 Bearer token，`XQ_METRICS_PUBLIC=1` 完全公开。
 
 ### 新增
 - `/metrics` 端点，Prometheus 文本格式：请求计数、延迟直方图、缓存命中率、

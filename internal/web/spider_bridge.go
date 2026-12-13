@@ -31,16 +31,16 @@ func (s *Server) vodDetail(ctx context.Context, x *store.Site, id string) (*vod.
 	return s.vods.Client.Detail(ctx, x.API, id)
 }
 
-// spiderPlayResolve 爬虫的 play 方法可能直接给出直链，也可能给需要二次解析的地址。
-func (s *Server) spiderPlayResolve(ctx context.Context, x *store.Site, playURL string) (string, []string) {
+// spiderPlayResolve 爬虫的 play 方法可能直接给出直链，也可能给需要再解析的地址。
+//
+// 解析失败时必须把错误往外传：以前这里吞掉错误并原样返回 playURL，于是
+// handleResolve 认为一切正常，回了 {"ok":true,"url":"<一个网页播放页>"}，
+// 客户端拿去播放自然是一点就黑屏，日志里也看不出任何异常。
+func (s *Server) spiderPlayResolve(ctx context.Context, x *store.Site, playURL string) (string, []string, error) {
 	if IsDirect(playURL) {
-		return playURL, nil
+		return playURL, nil, nil
 	}
-	u, hdrs, err := s.vods.Client.ResolveForSite(ctx, playURL, sitePlayOf(x))
-	if err != nil {
-		return playURL, nil
-	}
-	return u, hdrs
+	return s.vods.Client.ResolveForSite(ctx, playURL, sitePlayOf(x))
 }
 
 // IsDirect 判断是否可直接播放（导出成小工具，避免 web 层关心 vod 内部细节）。

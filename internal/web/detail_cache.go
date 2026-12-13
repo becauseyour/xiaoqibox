@@ -2,6 +2,7 @@ package web
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/becauseyour/xiaoqibox/internal/vod"
@@ -24,6 +25,10 @@ type detailCache struct {
 	mu    sync.Mutex
 	items map[string]detailItem
 	calls map[string]*detailCall
+
+	// 命中统计，供 /metrics 判断缓存是否真的挡住上游脉冲。
+	hits   atomic.Int64
+	misses atomic.Int64
 }
 
 type detailItem struct {
@@ -50,8 +55,10 @@ func (c *detailCache) load(key string, fn func() (*vod.Vod, error)) (*vod.Vod, e
 	if it, ok := c.items[key]; ok && time.Since(it.at) < detailTTL {
 		v := it.v
 		c.mu.Unlock()
+		c.hits.Add(1)
 		return cloneVod(v), nil
 	}
+	c.misses.Add(1)
 	if call, ok := c.calls[key]; ok {
 		c.mu.Unlock()
 		<-call.done

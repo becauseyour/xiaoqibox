@@ -87,7 +87,7 @@ func (s *Server) handleLoginPost(c *Ctx) {
 	s.loginGuard.reset(ip)
 	_ = s.st.TouchLogin(u.ID, ip)
 	_ = s.st.AddLoginLog(u.ID, username, ip, c.R.UserAgent(), true)
-	s.setSession(c.W, u.ID)
+	s.setSession(c.W, c.R, u.ID)
 	http.Redirect(c.W, c.R, next, http.StatusFound)
 }
 
@@ -177,12 +177,12 @@ func (s *Server) handleRegisterPost(c *Ctx) {
 		return
 	}
 	_ = s.st.AddLoginLog(u.ID, username, c.IP(), c.R.UserAgent(), true)
-	s.setSession(c.W, u.ID)
+	s.setSession(c.W, c.R, u.ID)
 	http.Redirect(c.W, c.R, "/", http.StatusFound)
 }
 
 func (s *Server) handleLogout(c *Ctx) {
-	s.clearSession(c.W)
+	s.clearSession(c.W, c.R)
 	http.Redirect(c.W, c.R, "/login", http.StatusFound)
 }
 

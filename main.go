@@ -17,6 +17,7 @@ import (
 	"github.com/becauseyour/xiaoqibox/internal/auth"
 	"github.com/becauseyour/xiaoqibox/internal/config"
 	"github.com/becauseyour/xiaoqibox/internal/live"
+	"github.com/becauseyour/xiaoqibox/internal/logx"
 	"github.com/becauseyour/xiaoqibox/internal/store"
 	"github.com/becauseyour/xiaoqibox/internal/web"
 )
@@ -28,11 +29,26 @@ var assets embed.FS
 var version = "dev"
 
 func main() {
+	cfg := config.Load()
+
+	// 日志级别：XQ_LOG_LEVEL，兼容旧的 XQ_DEBUG=1。
+	lvl, ok := logx.ParseLevel(cfg.LogLevel, logx.Info)
+	if !ok {
+		lvl = logx.Info
+	}
+	if cfg.Debug {
+		lvl = logx.Debug
+	}
+	logx.SetLevel(lvl)
+	// 标准库 log 也要跟着走 stdout，避免混到 stderr 里分不清顺序。
 	log.SetFlags(log.LstdFlags)
 	log.SetOutput(os.Stdout)
 
-	cfg := config.Load()
-	log.Printf("小七影视 启动中（版本 %s）", version)
+	logx.Infof("服务启动中", logx.Fields{"version": version, "port": cfg.Port, "data_dir": cfg.DataDir})
+
+	for _, w := range cfg.Validate() {
+		logx.Warnf("配置项有误，已自动修正", logx.Fields{"detail": w})
+	}
 
 	st, err := store.Open(cfg.DataDir)
 	if err != nil {
@@ -139,6 +155,8 @@ func main() {
 	liveMgr.Run(ctx, nil)
 	// 后台预热首页与分类缓存：用户打开页面时直接读缓存，不再被慢站拖住。
 	srv.StartCacheWarmer(ctx)
+	// 每日清理过期数据、整理库文件并轮转备份。
+	st.StartMaintenance(ctx, cfg.DataDir)
 
 	httpSrv := &http.Server{
 		Addr:              ":" + cfg.Port,

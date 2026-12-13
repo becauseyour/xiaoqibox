@@ -14,12 +14,14 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/becauseyour/xiaoqibox/internal/auth"
 	"github.com/becauseyour/xiaoqibox/internal/config"
 	"github.com/becauseyour/xiaoqibox/internal/epg"
 	"github.com/becauseyour/xiaoqibox/internal/live"
+	"github.com/becauseyour/xiaoqibox/internal/metrics"
 	"github.com/becauseyour/xiaoqibox/internal/spider"
 	"github.com/becauseyour/xiaoqibox/internal/store"
 	"github.com/becauseyour/xiaoqibox/internal/vod"
@@ -50,6 +52,10 @@ type Server struct {
 	result     *resultCache
 	livePage   livePageCache
 	detail     *detailCache
+
+	// 按客户端 IP 限流。上游敏感接口额度紧，订阅类接口额度宽。
+	rlUpstream *limiter
+	rlSub      *limiter
 }
 
 // New 创建服务。
@@ -85,6 +91,19 @@ func New(cfg *config.Config, st *store.Store, am *auth.Manager, lm *live.Manager
 		},
 		result: newResultCache(),
 		detail: newDetailCache(),
+	}
+	if cfg.RateLimit > 0 {
+		// 订阅类接口的额度给到 4 倍：播放器会周期性刷新列表，一次订阅
+		// 可能带十几个频道组的请求，按上游接口的额度会误伤正常用户。
+		s.rlUpstream = newLimiter(cfg.RateLimit, cfg.RateLimit/4)
+		s.rlSub = newLimiter(cfg.RateLimit*4, cfg.RateLimit)
+	}
+	if lm != nil {
+		// 直播频道数是判断「数据同步是否偷偷失败」最快的信号：
+		// 掉到 0 往往说明所有源都拉不到，但页面看起来一切正常。
+		metrics.RegisterGauge("xq_live_channels", "当前直播频道数", func() float64 {
+			return float64(lm.Stats().Channels)
+		})
 	}
 	if err := s.loadTemplates(); err != nil {
 		return nil, err
@@ -178,6 +197,7 @@ func (s *Server) Handler() http.Handler {
 		{method: "POST", pattern: "/register", h: s.handleRegisterPost},
 		{method: "GET", pattern: "/logout", h: s.handleLogout},
 		{method: "GET", pattern: "/health", h: s.handleHealth},
+		{method: "GET", pattern: "/metrics", h: s.handleMetrics},
 		{method: "GET", pattern: "/static/", prefix: true, h: s.handleStatic},
 
 		// 播放列表：给 OK影视/TiviMate 订阅用，带 token 校验
@@ -256,11 +276,31 @@ func (s *Server) Handler() http.Handler {
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rid := requestID(r)
+		sw := &statusWriter{ResponseWriter: w}
+		w = sw
+		if rid != "" {
+			// 回写给客户端，用户报障时能直接给出这个 ID 用来定位日志。
+			w.Header().Set("X-Request-Id", rid)
+		}
+		var uid int64
+		var denyReason string
+		defer func() { accessLog(r, sw, rid, start, uid, denyReason) }()
+
 		s.observeHost(r)
 		// 基础安全头
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 		w.Header().Set("Referrer-Policy", "same-origin")
+		w.Header().Set("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+		w.Header().Set("Content-Security-Policy", cspPolicy)
+		if isHTTPS(r) {
+			// 只在确认走 HTTPS 时才发 HSTS：纯 HTTP 部署下发了这条，
+			// 浏览器会把 http:// 强制升级到 https://，而服务端并没有 TLS，
+			// 结果就是整站打不开，且用户自己很难清掉。
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
 
 		path := r.URL.Path
 		var matched *route
@@ -294,26 +334,43 @@ func (s *Server) Handler() http.Handler {
 		c := &Ctx{W: w, R: r, params: map[string]string{}}
 		c.User = s.userFromRequest(r)
 
+		if !checkSameOrigin(r) {
+			denyReason = "cross-origin"
+			s.renderError(w, r, http.StatusForbidden, "请求来源校验失败，请从本站页面重新操作")
+			return
+		}
+
+		if rl := s.rateLimitFor(path); rl != nil && !rl.allow(clientIP(r)) {
+			denyReason = "rate-limited"
+			w.Header().Set("Retry-After", "10")
+			s.renderError(w, r, http.StatusTooManyRequests, "请求过于频繁，请稍后再试")
+			return
+		}
+
 		if matched.auth {
 			if c.User == nil {
 				http.Redirect(w, r, "/login?next="+urlQueryEscape(path), http.StatusFound)
 				return
 			}
 			if c.User.IsBanned() {
-				s.clearSession(w)
+				denyReason = "banned"
+				s.clearSession(w, r)
 				http.Redirect(w, r, "/login?err=banned", http.StatusFound)
 				return
 			}
 			// 每次请求校验用户仍存在（被删号立即失效）
 			fresh, err := s.st.UserByID(c.User.ID)
 			if err != nil || fresh.IsBanned() {
-				s.clearSession(w)
+				denyReason = "user-invalid"
+				s.clearSession(w, r)
 				http.Redirect(w, r, "/login?err=invalid", http.StatusFound)
 				return
 			}
 			c.User = fresh
+			uid = fresh.ID
 		}
 		if matched.admin && !c.User.IsAdmin() {
+			denyReason = "not-admin"
 			s.renderError(w, r, http.StatusForbidden, "需要管理员权限")
 			return
 		}
@@ -336,6 +393,17 @@ func urlQueryEscape(s string) string {
 
 const cookieName = "xq_session"
 
+// cspPolicy 内容安全策略。
+//
+// 刻意没有收紧 default-src / script-src：模板里用了大量内联 <script> 与
+// onclick/onsubmit，播放器还要连各资源站的流地址，一旦收严就是整片页面
+// 直接不可用。这里只锁几条零风险但确实能挡住攻击的指令：
+//   - base-uri     防 <base> 劫持，把所有相对地址改道到攻击者域名
+//   - form-action  防把表单偷偷提交到外部站点（凭据外带）
+//   - object-src   禁掉 <object>/<embed> 这类老式插件入口
+//   - frame-ancestors 与 X-Frame-Options 互为备份，挡住点击劫持
+const cspPolicy = "base-uri 'self'; form-action 'self'; object-src 'none'; frame-ancestors 'self'"
+
 func (s *Server) userFromRequest(r *http.Request) *store.User {
 	c, err := r.Cookie(cookieName)
 	if err != nil || c.Value == "" {
@@ -352,21 +420,51 @@ func (s *Server) userFromRequest(r *http.Request) *store.User {
 	return u
 }
 
-func (s *Server) setSession(w http.ResponseWriter, uid int64) {
+// rateLimitFor 返回该路径适用的限流器；nil 表示不限流。
+//
+// 只对「会打上游」和「会被播放器高频拉取」两类路径限流。静态资源、页面
+// 渲染、健康检查都不限制——它们要么不消耗外部资源，要么本身已经有缓存。
+func (s *Server) rateLimitFor(path string) *limiter {
+	switch path {
+	case "/search", "/category", "/detail", "/play", "/tvbox/api", "/api/resolve":
+		return s.rlUpstream
+	case "/playlist.m3u":
+		return s.rlSub
+	}
+	if strings.HasPrefix(path, "/sub/") || strings.HasPrefix(path, "/live/") || strings.HasPrefix(path, "/epg/") {
+		return s.rlSub
+	}
+	return nil
+}
+
+// isHTTPS 判断本次请求是否经由 HTTPS 到达。
+//
+// 用户通常在 NAS 上跑容器、前面挂一层反代，容器自己只见到明文 HTTP，
+// 真实协议只能从 X-Forwarded-Proto 读。只有确认是 HTTPS 才给 Cookie 加
+// Secure，否则纯 HTTP 部署下登录会直接失效（浏览器拒收 Secure Cookie）。
+func isHTTPS(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	return strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
+
+func (s *Server) setSession(w http.ResponseWriter, r *http.Request, uid int64) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     cookieName,
 		Value:    s.auth.Sign(uid),
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   isHTTPS(r),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   int(s.auth.TTL().Seconds()),
 	})
 }
 
-func (s *Server) clearSession(w http.ResponseWriter) {
+func (s *Server) clearSession(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name: cookieName, Value: "", Path: "/", HttpOnly: true,
-		SameSite: http.SameSiteLaxMode, MaxAge: -1,
+		Secure: isHTTPS(r), SameSite: http.SameSiteLaxMode, MaxAge: -1,
 	})
 }
 
@@ -422,12 +520,14 @@ type livePageCache struct {
 	mu   sync.RWMutex
 	key  string
 	body string
+	hits atomic.Int64
 }
 
 func (c *livePageCache) get(key string) (string, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	if c.key == key && c.body != "" {
+		c.hits.Add(1)
 		return c.body, true
 	}
 	return "", false

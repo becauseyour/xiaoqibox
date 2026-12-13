@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/becauseyour/xiaoqibox/internal/vod"
@@ -17,6 +18,10 @@ type resultCache struct {
 	mu       sync.Mutex
 	items    map[string]cacheItem
 	inFlight map[string]*cacheCall
+
+	// 命中统计，供 /metrics 观察缓存是否真的生效。
+	hits   atomic.Int64
+	misses atomic.Int64
 }
 
 type cacheItem struct {
@@ -64,8 +69,10 @@ func (c *resultCache) set(key string, val []vod.Result, ttl time.Duration) {
 // load 命中缓存直接返回；未命中时同一 key 只让一个请求去聚合，其余等待复用结果。
 func (c *resultCache) load(key string, ttl time.Duration, fn func() []vod.Result) []vod.Result {
 	if v, ok := c.get(key); ok {
+		c.hits.Add(1)
 		return v
 	}
+	c.misses.Add(1)
 	c.mu.Lock()
 	if call, ok := c.inFlight[key]; ok {
 		c.mu.Unlock()

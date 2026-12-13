@@ -1,6 +1,7 @@
 package config
 
 import (
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -18,6 +19,9 @@ type Config struct {
 	LiveInterval  int    // 直播自动更新间隔（小时）
 	SessionSecret string // session 签名密钥；为空则用数据目录中的持久化随机值
 	Debug         bool
+	LogLevel      string // 日志级别：debug/info/warn/error
+	TrustProxy    bool   // 是否信任 X-Forwarded-* 头（仅反代场景开启）
+	RateLimit     int    // 单 IP 每分钟请求上限，0 表示关闭限流
 
 	// 爬虫运行时
 	SpiderNode   string // node 可执行文件（默认 node）
@@ -36,6 +40,16 @@ func env(key, def string) string {
 func envInt(key string, def int) int {
 	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return n
+		}
+	}
+	return def
+}
+
+// envIntNonNegative 与 envInt 相同，但允许 0。用于「0 表示关闭」这类开关。
+func envIntNonNegative(key string, def int) int {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
 			return n
 		}
 	}
@@ -67,6 +81,9 @@ func Load() *Config {
 		LiveInterval:  envInt("XQ_LIVE_INTERVAL_HOURS", 24),
 		SessionSecret: strings.TrimSpace(os.Getenv("XQ_SESSION_SECRET")),
 		Debug:         envBool("XQ_DEBUG", false),
+		LogLevel:      env("XQ_LOG_LEVEL", "info"),
+		TrustProxy:    envBool("XQ_TRUST_PROXY", false),
+		RateLimit:     envIntNonNegative("XQ_RATE_LIMIT", 60),
 		SpiderNode:    env("XQ_SPIDER_NODE", "node"),
 		SpiderPython:  env("XQ_SPIDER_PYTHON", "python3"),
 		SpiderDocker:  strings.TrimSpace(os.Getenv("XQ_SPIDER_DOCKER")),
@@ -106,4 +123,63 @@ func (c *Config) BaseURL(detected string) string {
 		return "http://" + ip
 	}
 	return "http://" + ip + ":" + p
+}
+
+// 直播更新间隔的合理区间。上限按 30 天算，再长基本等于关掉自动更新。
+const (
+	MinLiveInterval = 1
+	MaxLiveInterval = 720
+)
+
+// Validate 校验配置，把明显非法的取值修正为安全默认值。
+//
+// 返回的告警交给调用方打日志。策略是「能修就修」，不因为一个环境变量写错
+// 就让服务起不来——这套东西多半跑在家用 NAS 或小主机上，起不来比带着可
+// 知的瑕疵继续运行更难处理，用户也不容易自查。
+func (c *Config) Validate() []string {
+	var warns []string
+
+	if !validPort(c.Port) {
+		warns = append(warns, "SERVER_PORT="+c.Port+" 不是合法端口（1-65535），已回落为 7812")
+		c.Port = "7812"
+	}
+	if c.PublicPort != "" && !validPort(c.PublicPort) {
+		warns = append(warns, "XQ_PUBLIC_PORT="+c.PublicPort+" 不是合法端口，已忽略")
+		c.PublicPort = ""
+	}
+	if c.LiveInterval < MinLiveInterval {
+		warns = append(warns, "XQ_LIVE_INTERVAL_HOURS 过小，已回落为 1 小时")
+		c.LiveInterval = MinLiveInterval
+	}
+	if c.LiveInterval > MaxLiveInterval {
+		warns = append(warns, "XQ_LIVE_INTERVAL_HOURS 过大，已回落为 720 小时")
+		c.LiveInterval = MaxLiveInterval
+	}
+	if c.PublicBase != "" && !validBaseURL(c.PublicBase) {
+		warns = append(warns, "XQ_PUBLIC_BASE="+c.PublicBase+" 不是合法 URL（需 http:// 或 https:// 开头且带主机名），已忽略")
+		c.PublicBase = ""
+	}
+	switch strings.ToLower(strings.TrimSpace(c.LogLevel)) {
+	case "debug", "info", "warn", "warning", "error", "":
+	default:
+		warns = append(warns, "XQ_LOG_LEVEL="+c.LogLevel+" 无法识别，已回落为 info")
+		c.LogLevel = "info"
+	}
+	return warns
+}
+
+func validPort(s string) bool {
+	n, err := strconv.Atoi(s)
+	return err == nil && n >= 1 && n <= 65535
+}
+
+func validBaseURL(s string) bool {
+	u, err := url.Parse(s)
+	if err != nil {
+		return false
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return false
+	}
+	return u.Host != ""
 }

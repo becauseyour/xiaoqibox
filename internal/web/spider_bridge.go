@@ -36,6 +36,9 @@ func (s *Server) vodDetail(ctx context.Context, x *store.Site, id string) (*vod.
 // 解析失败时必须把错误往外传：以前这里吞掉错误并原样返回 playURL，于是
 // handleResolve 认为一切正常，回了 {"ok":true,"url":"<一个网页播放页>"}，
 // 客户端拿去播放自然是一点就黑屏，日志里也看不出任何异常。
+//
+// 返回值里的请求头不能丢：站点的解析服务本来就靠 Referer/UA 过 tracker 校验，
+// 这里要是吞掉，前端拿着"看起来正确"的直链去请求，结果必然是 403。
 func (s *Server) spiderPlayResolve(ctx context.Context, x *store.Site, playURL string) (string, []string, error) {
 	if IsDirect(playURL) {
 		return playURL, nil, nil

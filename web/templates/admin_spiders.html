@@ -349,4 +349,40 @@
   }
 })();
 </script>
+<style>
+/* GitHub 分层浏览导入 */
+.github-box { grid-column: 1 / -1; }
+.github-box p { flex: none; }
+.gh-bar { display: flex; gap: 8px; align-items: center; }
+.gh-bar input { flex: 1; min-width: 0; }
+.gh-bar .btn { flex: none; }
+.gh-crumb { line-height: 1.8; }
+.gh-crumb a { color: var(--gold, #e3b341); cursor: pointer; text-decoration: none; }
+.gh-crumb a:hover { text-decoration: underline; }
+.gh-sep { margin: 0 2px; opacity: .5; }
+.gh-tree {
+  max-height: 320px; overflow: auto; padding: 8px;
+  border: 1px solid var(--border, #303848); border-radius: 8px;
+}
+.gh-group-title { margin: 6px 4px 4px; font-size: 12px; color: var(--muted, #8b94a9); }
+.gh-dirs { display: flex; flex-wrap: wrap; gap: 6px; }
+.gh-dir {
+  padding: 6px 10px; font-size: 13px; cursor: pointer; color: inherit;
+  border: 1px solid var(--border, #303848); border-radius: 6px;
+  background: rgba(255, 255, 255, .03);
+}
+.gh-dir:hover { border-color: var(--gold, #e3b341); }
+.gh-files { display: flex; flex-direction: column; gap: 2px; }
+.gh-file {
+  display: flex; align-items: center; gap: 8px; padding: 5px 6px;
+  font-size: 13px; border-radius: 6px; cursor: pointer;
+}
+.gh-file:hover { background: rgba(255, 255, 255, .04); }
+.gh-file-name { font-weight: 500; }
+.gh-file-path { margin-left: auto; font-size: 11px; font-family: var(--mono, monospace); }
+.gh-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.gh-checkall { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.gh-result { min-height: 18px; }
+.gh-result .alert { margin: 0; }
+</style>
 {{end}}

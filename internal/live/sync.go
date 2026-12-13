@@ -47,6 +47,10 @@ type Manager struct {
 	stats     Stats
 	playlist  string
 	syncing   bool
+	testing   bool
+	// gen 每次发布数据自增。测速要跑几分钟，期间同步可能已经发布了新频道，
+	// 这时拿旧快照的精简结果去覆盖，会把刚同步回来的数据打回上一版。
+	gen uint64
 }
 
 type cacheFile struct {
@@ -82,14 +86,14 @@ func (m *Manager) logf(format string, args ...any) {
 func (m *Manager) cachePath() string    { return filepath.Join(m.dataDir, "channels.json") }
 func (m *Manager) playlistPath() string { return filepath.Join(m.dataDir, "xiaoqi.m3u") }
 
-func (m *Manager) loadCache() []Channel {
+func (m *Manager) loadCache() ([]Channel, map[string][]Channel) {
 	b, err := os.ReadFile(m.cachePath())
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	var cf cacheFile
 	if err := json.Unmarshal(b, &cf); err != nil {
-		return nil
+		return nil, nil
 	}
 	// 老缓存没有 by_source，按需重建
 	if len(cf.BySource) == 0 && len(cf.Channels) > 0 {
@@ -102,10 +106,13 @@ func (m *Manager) loadCache() []Channel {
 	m.bySource = cf.BySource
 	m.fetchedAt = cf.FetchedAt
 	m.mu.Unlock()
-	return cf.Channels
+	return cf.Channels, cf.BySource
 }
 
-func (m *Manager) saveCache(chs []Channel) {
+// saveCache 落盘。bySource 是「按源」的频道表（订阅方案按源输出用），
+// 必须和主列表分开保存：主列表是每频道保留 keep 条的全量精简结果，
+// 慢一些的源在全局精简里可能一条不剩，但它的单源订阅仍然要有自己的线路。
+func (m *Manager) saveCache(chs []Channel, bySource map[string][]Channel) {
 	if err := os.MkdirAll(m.dataDir, 0o755); err != nil {
 		return
 	}
@@ -115,10 +122,18 @@ func (m *Manager) saveCache(chs []Channel) {
 		fetched[k] = v
 	}
 	m.mu.RUnlock()
+	if bySource == nil {
+		bySource = groupBySource(chs)
+	}
+	// 拷一份再序列化，避免与并发的发布/同步共用同一个 map
+	srcs := make(map[string][]Channel, len(bySource))
+	for k, v := range bySource {
+		srcs[k] = v
+	}
 	b, err := json.MarshalIndent(cacheFile{
 		SavedAt:   time.Now(),
 		Channels:  chs,
-		BySource:  groupBySource(chs),
+		BySource:  srcs,
 		FetchedAt: fetched,
 	}, "", "  ")
 	if err != nil {
@@ -172,6 +187,12 @@ func (m *Manager) isDue(info srcInfo, now int64, force bool) bool {
 	last := m.fetchedAt[info.Name]
 	hasData := len(m.bySource[info.Name]) > 0
 	m.mu.RUnlock()
+	// 地址刚改过、还没成功拉过新地址：立即到期。
+	// 改完地址那一轮如果因为同步撞车/临时断网没跑成，不能让它干等一整个间隔
+	// （默认 24 小时），否则用户看到的就是「地址改了，列表还是旧的」。
+	if info.URLChangedAt > 0 && info.URLChangedAt > last {
+		return true
+	}
 	return last == 0 || !hasData || now-last >= int64(info.Interval/time.Second)
 }
 
@@ -287,7 +308,7 @@ func (m *Manager) sync(ctx context.Context, force bool) (bool, error) {
 	}
 
 	// 以缓存为底，成功拉取的源覆盖为新数据；失败的源保留旧数据
-	cached := m.loadCache()
+	cached, _ := m.loadCache()
 	m.mu.RLock()
 	cachedBySource := make(map[string][]Channel, len(m.bySource))
 	for k, v := range m.bySource {
@@ -324,25 +345,34 @@ func (m *Manager) sync(ctx context.Context, force bool) (bool, error) {
 		return true, fmt.Errorf("所有到期源均失败且无可用缓存")
 	}
 
-	// 骤减比较只看「本次到期的源」在缓存里的数量，
-	// 不能拿局部拉取量跟全量缓存比，否则单源更新永远被误判为骤减。
-	cachedDue := 0
-	for _, s := range due {
-		cachedDue += len(cachedBySource[s.Name])
+	// 逐源判断本次数据能不能用：成功的源只要数量没崩就采纳，
+	// 失败或骤减的源保留旧缓存。
+	//
+	// 以前是整批一起判：任意一个源骤减就把所有源的新数据一起丢掉，
+	// 而且所有源都不更新时间，结果每分钟巡检都判定全部到期、整批重拉一次。
+	// 一个源长期缩小就会把更新间隔 24 小时变成 1 分钟，白烧带宽。
+	bySource := cachedBySource
+	freshBySource := groupBySource(fresh)
+	accepted, degradedNames := pickSourceData(due, cachedBySource, freshBySource, results)
+	for _, name := range accepted {
+		bySource[name] = freshBySource[name]
 	}
-	degraded := okCount == 0 || (cachedDue > 0 && len(fresh) < cachedDue*6/10)
+	degraded := len(degradedNames) > 0
 	if okCount == 0 {
 		m.logf("到期源全部失败，降级使用缓存（%d 条）", len(cached))
 		mode = "缓存降级"
 	} else if degraded {
-		m.logf("到期源数量骤减（%d -> %d），保留缓存", cachedDue, len(fresh))
+		m.logf("部分源本次不可用（失败或数量骤减），保留旧缓存：%s", strings.Join(degradedNames, "、"))
 		mode = "缓存降级"
 	}
-
-	bySource := cachedBySource
-	if !degraded {
-		for name, chs := range groupBySource(fresh) {
-			bySource[name] = chs
+	// 清掉已删除 / 已停用 / 改过名的源留下的残留，否则反复改名会让缓存越滚越大
+	enabled := make(map[string]bool, len(infos))
+	for _, s := range infos {
+		enabled[s.Name] = true
+	}
+	for name := range bySource {
+		if !enabled[name] {
+			delete(bySource, name)
 		}
 	}
 	// 合并所有启用源的频道，顺序稳定
@@ -351,20 +381,21 @@ func (m *Manager) sync(ctx context.Context, force bool) (bool, error) {
 		channels = append(channels, bySource[s.Name]...)
 	}
 
-	// 降级的源不更新时间，下个周期会再试
-	if !degraded {
-		m.mu.Lock()
-		for _, r := range results {
-			if r.Err == nil {
-				m.fetchedAt[r.Name] = now
-			}
-		}
-		m.mu.Unlock()
+	// 只给真正采纳了新数据的源记时间：降级的源下个周期会再试
+	m.mu.Lock()
+	for _, name := range accepted {
+		m.fetchedAt[name] = now
 	}
+	for name := range m.fetchedAt {
+		if !enabled[name] {
+			delete(m.fetchedAt, name)
+		}
+	}
+	m.mu.Unlock()
 
 	lines, uniq := CountChannels(channels)
-	m.publish(channels)
-	m.saveCache(channels)
+	m.publishWith(channels, bySource)
+	m.saveCache(channels, bySource)
 	groups := m.Groups()
 
 	m.mu.Lock()
@@ -406,6 +437,35 @@ func switchedSources(infos []srcInfo, fetchedAt map[string]int64, results []Sour
 	return out
 }
 
+// pickSourceData 决定本次到期的源里，哪些可以采纳新数据、哪些要退回旧缓存。
+//
+//   - 拉取失败：保留旧数据（宁可先留着，也不要把一个源清空）；
+//   - 拉取成功但数量不足上次的 60%：多半是源站异常/返回了半截内容，也保留旧数据；
+//   - 其余照常采纳。
+//
+// 逐个源判断而不是整批判断：一个长期缩水的源不该拖住其它正常源的更新，
+// 也不该让它们跟着每分钟重拉一遍。
+func pickSourceData(due []srcInfo, cached, fresh map[string][]Channel, results []SourceResult) (accepted, degraded []string) {
+	ok := make(map[string]bool, len(results))
+	for _, r := range results {
+		if r.Err == nil {
+			ok[r.Name] = true
+		}
+	}
+	for _, s := range due {
+		if !ok[s.Name] {
+			degraded = append(degraded, s.Name)
+			continue
+		}
+		if n := len(cached[s.Name]); n > 0 && len(fresh[s.Name]) < n*6/10 {
+			degraded = append(degraded, s.Name)
+			continue
+		}
+		accepted = append(accepted, s.Name)
+	}
+	return accepted, degraded
+}
+
 // groupBySource 按直播源名称分桶。
 func groupBySource(channels []Channel) map[string][]Channel {
 	out := map[string][]Channel{}
@@ -432,17 +492,25 @@ func (m *Manager) applyGroupStrategy(channels []Channel) []Channel {
 	return ApplyGroupStrategy(channels, custom, builtin)
 }
 
-// publish 生成分组与播放列表（内存 + 落盘）。
-func (m *Manager) publish(channels []Channel) {
+// publishWith 生成分组与播放列表（内存 + 落盘）。bySource 为 nil 时按 channels 自动分组。
+//
+// 必须能单独传入按源分组：测速精简之后，主列表是「每频道保留最快 keep 条」
+// （跨源竞争，慢的源可能一条都不剩），而按源订阅要的是「这个源自己每频道
+// 最快的 keep 条」。两者不是同一份数据，不能互相推导。
+func (m *Manager) publishWith(channels []Channel, bySource map[string][]Channel) {
 	channels = m.applyGroupStrategy(channels)
 	groups := BuildGroups(channels)
 	text := BuildM3U(groups)
+	if bySource == nil {
+		bySource = groupBySource(channels)
+	}
 
 	m.mu.Lock()
 	m.channels = channels
-	m.bySource = groupBySource(channels)
+	m.bySource = bySource
 	m.groups = groups
 	m.playlist = text
+	m.gen++
 	m.mu.Unlock()
 
 	if err := os.MkdirAll(m.dataDir, 0o755); err == nil {
@@ -620,12 +688,13 @@ func (m *Manager) Stats() Stats {
 
 // Restore 从磁盘缓存恢复（用于进程启动时立即可用，不等同步完）。
 func (m *Manager) Restore() {
-	chs := m.loadCache()
+	chs, bySrc := m.loadCache()
 	if len(chs) == 0 {
 		return
 	}
 	lines, uniq := CountChannels(chs)
-	m.publish(chs)
+	// 按源分组沿用缓存里的那份：重启后单源订阅不能用全局精简结果代替
+	m.publishWith(chs, bySrc)
 	m.mu.Lock()
 	m.stats.Channels = lines
 	m.stats.Unique = uniq
@@ -635,14 +704,49 @@ func (m *Manager) Restore() {
 	m.logf("已从缓存恢复 %d 条线路 / %d 个频道", lines, uniq)
 }
 
+// speedtestOn 读测速开关。开关可在运行时被管理端改，必须加锁读，否则和写入形成数据竞争。
+func (m *Manager) speedtestOn() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.speedtest
+}
+
+// tryLockSpeedtest 同一时刻只允许一轮测速。
+// 一次全量测速要几分钟，撞上定时任务或连点按钮会重复探测上万条线路，
+// 两边还各自发布一份结果，先完成的那份会被后完成的旧结果覆盖。
+func (m *Manager) tryLockSpeedtest() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.testing {
+		return false
+	}
+	m.testing = true
+	m.stats.Testing = true
+	return true
+}
+
+func (m *Manager) unlockSpeedtest() {
+	m.mu.Lock()
+	m.testing = false
+	m.stats.Testing = false
+	m.mu.Unlock()
+}
+
 // Speedtest 对当前频道做可播放检测，剔除不可播线路，每频道保留最快 keep 条。
 func (m *Manager) Speedtest(ctx context.Context) {
-	if !m.speedtest {
+	if !m.speedtestOn() {
 		m.logf("线路测速已关闭（XQ_SPEEDTEST=0）")
 		return
 	}
+	if !m.tryLockSpeedtest() {
+		m.logf("已有一轮测速在进行，跳过本次")
+		return
+	}
+	defer m.unlockSpeedtest()
+
 	m.mu.RLock()
 	channels := m.channels
+	gen := m.gen
 	m.mu.RUnlock()
 	if len(channels) == 0 {
 		return
@@ -658,19 +762,19 @@ func (m *Manager) Speedtest(ctx context.Context) {
 		}
 	}
 
-	m.mu.Lock()
-	m.stats.Testing = true
-	m.mu.Unlock()
-	defer func() {
-		m.mu.Lock()
-		m.stats.Testing = false
-		m.mu.Unlock()
-	}()
-
 	start := time.Now()
 	m.logf("开始线路测速：%d 条线路（并发 %d）", len(urls), 24)
 	latency := ProbeAll(ctx, urls, 24, 6*time.Second)
 	m.logf("测速完成：%d/%d 条可播（%.0fs）", len(latency), len(urls), time.Since(start).Seconds())
+
+	// 测速期间若同步已发布新数据，本轮结果对应的是上一版频道，不能拿来覆盖
+	m.mu.RLock()
+	changed := m.gen != gen
+	m.mu.RUnlock()
+	if changed {
+		m.logf("测速期间频道已更新，丢弃本轮测速结果")
+		return
+	}
 
 	// 安全阈值：如果通过率低于 15%，多半是服务器出口被限速/被墙，
 	// 此时不剔除，避免把整份列表清空。
@@ -683,6 +787,11 @@ func (m *Manager) Speedtest(ctx context.Context) {
 		return
 	}
 
+	m.applyProbeResults(channels, latency)
+}
+
+// applyProbeResults 按测速结果精简并发布。
+func (m *Manager) applyProbeResults(channels []Channel, latency map[string]int) {
 	trimmed := KeepFastest(channels, latency, m.keep)
 	// 同时按源各自精简一份：订阅方案里只选某个源时，用的是这份，
 	// 不会被别的源的线路挤掉。
@@ -698,11 +807,11 @@ func (m *Manager) Speedtest(ctx context.Context) {
 			bySrc[name] = list
 		}
 	}
-	m.mu.Lock()
-	m.bySource = bySrc
-	m.mu.Unlock()
-	m.publish(trimmed)
-	m.saveCache(trimmed)
+	// 按源分组必须和主列表一起交给发布：publish 内部会按 channels 重新分组，
+	// 只提前写 m.bySource 会被它覆盖掉，单源订阅就变成「全局精简剩下的线路」，
+	// 慢的源甚至一条不剩，客户端只能退回全量。
+	m.publishWith(trimmed, bySrc)
+	m.saveCache(trimmed, bySrc)
 
 	lines, uniq := CountChannels(trimmed)
 	m.mu.Lock()
@@ -722,7 +831,7 @@ func (m *Manager) Run(ctx context.Context, onFirstDone func()) {
 	go func() {
 		if err := m.Sync(ctx); err != nil {
 			m.logf("首次同步失败：%v", err)
-		} else if m.speedtest {
+		} else if m.speedtestOn() {
 			m.Speedtest(ctx)
 		}
 		if onFirstDone != nil {
@@ -744,7 +853,7 @@ func (m *Manager) Run(ctx context.Context, onFirstDone func()) {
 				if !refreshed {
 					continue
 				}
-				if m.speedtest {
+				if m.speedtestOn() {
 					m.Speedtest(ctx)
 				}
 			}

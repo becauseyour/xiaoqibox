@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -40,6 +41,17 @@ func TestIsDue(t *testing.T) {
 		t.Fatal("到达间隔应到期")
 	}
 
+	// 地址改过但还没成功拉过 -> 不论间隔都要到期
+	changed := srcInfo{Name: "自建源", Interval: time.Hour, URLChangedAt: now + 10}
+	if !m.isDue(changed, now+20, false) {
+		t.Fatal("改过地址的源应立即到期，否则要等一整个间隔")
+	}
+	// 改完之后已成功拉过 -> 回到正常间隔判断
+	m.fetchedAt[changed.Name] = now + 30
+	if m.isDue(changed, now+40, false) {
+		t.Fatal("新地址已拉过，不该每分钟重拉")
+	}
+
 	// 手动强制 -> 一定到期
 	if !m.isDue(info, now, true) {
 		t.Fatal("force 应无条件到期")
@@ -63,11 +75,11 @@ func TestCacheKeepsRawGroupAndFetchedAt(t *testing.T) {
 		URL:      "http://example.com/g.m3u8",
 	}}
 	m.fetchedAt["自建源"] = 1234567
-	m.saveCache(chs)
+	m.saveCache(chs, nil)
 
 	// 换一个 Manager 实例模拟进程重启
 	m2 := NewManager(st, dir, time.Hour, false, 2)
-	got := m2.loadCache()
+	got, _ := m2.loadCache()
 	if len(got) != 1 || got[0].RawGroup != "游戏天地" {
 		t.Fatalf("缓存丢失原始分组: %+v", got)
 	}
@@ -208,5 +220,83 @@ func TestSwitchedSources(t *testing.T) {
 	}
 	if n := switchedSources(infos, fetchedAt, allFail); len(n) != 0 {
 		t.Fatalf("拉取失败不该作废: %v", n)
+	}
+}
+
+// TestApplyProbeResultsKeepsPerSource 测速精简后，单源订阅仍要拿到该源自己的线路。
+// 全局精简是「每频道在所有源里留最快 keep 条」，慢的源可能一条不剩；
+// 按源精简是「这个源自己每频道留 keep 条」，两者不能混用。
+func TestApplyProbeResultsKeepsPerSource(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	dir := t.TempDir()
+	m := NewManager(st, dir, time.Hour, true, 1)
+	chs := []Channel{
+		{Name: "CCTV1", URL: "http://a/1.ts", Source: "源A"},
+		{Name: "CCTV1", URL: "http://b/1.ts", Source: "源B"},
+		{Name: "CCTV2", URL: "http://a/2.ts", Source: "源A"},
+		{Name: "CCTV2", URL: "http://b/2.ts", Source: "源B"},
+	}
+	// 只有源 B 可播，全局精简后源 A 会被全部挤掉
+	latency := map[string]int{"http://b/1.ts": 10, "http://b/2.ts": 10}
+	m.applyProbeResults(chs, latency)
+
+	all := m.Playlist()
+	if strings.Contains(all, "http://a/") {
+		t.Fatalf("全量列表应只保留最快线路:\n%s", all)
+	}
+	a := m.PlaylistOf([]string{"源A"})
+	if got := strings.Count(a, "http://a/"); got != 2 {
+		t.Fatalf("单源订阅丢了源 A 的线路（%d/2）:\n%s", got, a)
+	}
+	if strings.Contains(a, "http://b/") {
+		t.Fatalf("单源订阅混进了别的源:\n%s", a)
+	}
+
+	// 重启后从缓存恢复，也不能退化成全局精简结果
+	m2 := NewManager(st, dir, time.Hour, true, 1)
+	m2.Restore()
+	a2 := m2.PlaylistOf([]string{"源A"})
+	if got := strings.Count(a2, "http://a/"); got != 2 {
+		t.Fatalf("重启后单源订阅丢了源 A 的线路（%d/2）:\n%s", got, a2)
+	}
+}
+
+// TestPickSourceData 逐源判断新数据能否采纳：
+// 一个源缩水或失败，不能连带拖住其它正常源的更新。
+func TestPickSourceData(t *testing.T) {
+	mk := func(n int, src string) []Channel {
+		out := make([]Channel, n)
+		for i := range out {
+			out[i] = Channel{Name: "频道", URL: "http://x", Source: src}
+		}
+		return out
+	}
+	due := []srcInfo{{Name: "正常"}, {Name: "缩水"}, {Name: "失败"}, {Name: "新源"}}
+	cached := map[string][]Channel{
+		"正常": mk(100, "正常"),
+		"缩水": mk(100, "缩水"),
+		"失败": mk(100, "失败"),
+	}
+	fresh := map[string][]Channel{
+		"正常": mk(98, "正常"),
+		"缩水": mk(30, "缩水"), // 只剩三成，判定为源站异常
+		"新源": mk(8, "新源"),  // 首次拉取，没有旧数据可比
+	}
+	results := []SourceResult{
+		{Name: "正常"}, {Name: "缩水"}, {Name: "新源"},
+		{Name: "失败", Err: errors.New("timeout")},
+	}
+
+	accepted, degraded := pickSourceData(due, cached, fresh, results)
+	if strings.Join(accepted, ",") != "正常,新源" {
+		t.Fatalf("应采纳的源不对: %v", accepted)
+	}
+	if strings.Join(degraded, ",") != "缩水,失败" {
+		t.Fatalf("应降级的源不对: %v", degraded)
 	}
 }

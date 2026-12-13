@@ -239,6 +239,7 @@ func (s *Server) Handler() http.Handler {
 		{method: "POST", pattern: "/admin/subs/delete", h: s.handleAdminSubDelete, auth: true, admin: true},
 		{method: "GET", pattern: "/admin/live", h: s.handleAdminLive, auth: true, admin: true},
 		{method: "POST", pattern: "/admin/live/add", h: s.handleAdminLiveAdd, auth: true, admin: true},
+		{method: "POST", pattern: "/admin/live/edit", h: s.handleAdminLiveEdit, auth: true, admin: true},
 		{method: "POST", pattern: "/admin/live/toggle", h: s.handleAdminLiveToggle, auth: true, admin: true},
 		{method: "POST", pattern: "/admin/live/delete", h: s.handleAdminLiveDelete, auth: true, admin: true},
 		{method: "POST", pattern: "/admin/live/sync", h: s.handleAdminLiveSync, auth: true, admin: true},

@@ -9,8 +9,8 @@
     <div>
       <h2>JS / Python 爬虫</h2>
       <p class="muted small">
-        与 OmniBox 同协议：脚本导出 <code>home / category / search / detail / play</code>，
-        用 <code>require("omnibox_sdk")</code> 发请求。保存后就是一个独立的影视源，会出现在首页、搜索和订阅里。
+        脚本按统一协议导出 <code>home / category / search / detail / play</code>，
+        由内置 SDK 发请求。保存后就是一个独立的影视源，会出现在首页、搜索和订阅里。
       </p>
     </div>
     <a class="btn primary" href="/admin/spiders/edit">新建爬虫</a>
@@ -113,11 +113,11 @@
     <tbody>
       <tr>
         <td><b>JS 爬虫</b> <span class="tag ok">原生</span></td>
-        <td class="small">Node 直接执行，OmniBox 的 JS 模板能原样用。用 <code>cheerio</code>、<code>axios</code> 的模板需要自行 npm 安装依赖。</td>
+        <td class="small">Node 直接执行，符合协议的 JS 脚本能直接用。用 <code>cheerio</code>、<code>axios</code> 的脚本需要自行 npm 安装依赖。</td>
       </tr>
       <tr>
         <td><b>Python 爬虫</b> <span class="tag ok">原生</span></td>
-        <td class="small">python3 执行，<code>async def home(params, context)</code> 写法与 OmniBox 一致。标准库够用，第三方包需自行 pip 安装。</td>
+        <td class="small">python3 执行，<code>async def home(params, context)</code> 为标准写法。标准库够用，第三方包需自行 pip 安装。</td>
       </tr>
       <tr>
         <td>影视仓 / TVBox 的 <b>csp_xxx</b></td>

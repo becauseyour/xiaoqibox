@@ -121,14 +121,14 @@ docker compose up -d
 
 **注意**：采集站变动很频繁，今天能用的下周可能就挂了。多留几个站（5～8 个比较合适）比死磕一个站靠谱——挂一个不影响整体，覆盖的片源也更全。
 
-### 爬虫：能像 OmniBox 那样添加、编辑、测试
+### 爬虫：添加、编辑、测试
 
-后台 → **爬虫**，完整的增删改查 + 在线测试台，和 OmniBox 的爬虫管理是一个思路：
+后台 → **爬虫**，完整的增删改查 + 在线测试台：
 
 | 能力 | 说明 |
 | --- | --- |
 | 新建 / 编辑 | 内置可运行的骨架模板，改个接口地址就能用 |
-| 语言 | **JavaScript** 和 **Python** 都支持，`require("omnibox_sdk")` / `from spider_runner import run` 写法与 OmniBox 完全一致 |
+| 语言 | **JavaScript** 和 **Python** 都支持，内置兼容 SDK，脚本按统一协议导出方法即可 |
 | 测试台 | 选 `home / category / search / detail / play` 任一方法直接跑，给出耗时、片单条数、线路数、脚本日志和原始 JSON |
 | 启用 / 停用 | 停用后立刻从首页、搜索、订阅里消失，不用删 |
 | 成为独立影视源 | 保存后就是一个源，和采集站并列出现在首页、搜索结果里，也能通过 TVBox 接口给 OK影视用 |
@@ -153,9 +153,9 @@ docker compose up -d
 
 国内服务器访问 GitHub API 常被限流，程序会自动改用 jsdelivr 文件树浏览，并按层级拼出完整路径，多层子目录也能正常导入。
 
-**协议一致性**：脚本导出 `home / category / search / detail / play`，handler 签名 `(params, context)`，返回结构（`class`、`list`、`vod_play_sources`、`urls`、`flag`、`parse`）都和 OmniBox 对齐，所以 OmniBox 的 JS/Python 模板基本可以原样粘进来。
+**协议约定**：脚本导出 `home / category / search / detail / play`，handler 签名 `(params, context)`，返回结构为（`class`、`list`、`vod_play_sources`、`urls`、`flag`、`parse`）。符合这套约定的 JS/Python 脚本可以直接粘进来用。
 
-**SDK 实现差异**：OmniBox 原版 SDK 是把 `log`、`setCache`、`getCache`、刮削这类调用回打到它自己的后端（`localhost:7023`）。本项目没有那个后端，所以内置了一份等价实现：
+**SDK 实现**：`log`、`setCache`、`getCache`、刮削这类调用在常见实现里会回打到独立后端（`localhost:7023`）。本项目没有那个后端，所以内置了一份等价实现：
 
 | SDK 方法 | 本项目行为 |
 | --- | --- |
@@ -163,7 +163,7 @@ docker compose up -d
 | `getCache` / `setCache` / `deleteCache` | 进程内缓存，语义一致（带过期） |
 | `upsertMediaItems` / `getScrapeMetadata` / 网盘类接口 | 返回空值，不会报错，但也没有效果 |
 
-也就是说：**靠 `request` 抓数据、靠 `log` 调试的爬虫都能跑**；依赖 OmniBox 网盘、刮削、弹幕后端的爬虫能跑起来但拿不到那些数据。
+也就是说：**靠 `request` 抓数据、靠 `log` 调试的爬虫都能跑**；依赖外部网盘、刮削、弹幕后端的爬虫能跑起来但拿不到那些数据。
 
 **依赖**：Node 侧 `cheerio`、`axios`、`crypto-js` 这类 npm 包默认没有，需要自己在容器里 `npm i -g`；Python 同理。只用标准库（`urllib`、`json`、`re`）或手工解析 HTML 的脚本开箱可用。
 
@@ -191,7 +191,7 @@ TVBox 生态里的「爬虫」是两层东西，很多人会混在一起：
 
 填完点列表里的「解析」按钮，会拿一个真实播放页试一次，返回直链就算通。**已经是 `.m3u8` 直链的地址不会绕解析服务**，所以配错也不会拖垮原本能播的站。
 
-**`csp_xxx` / jar 爬虫为什么没做**：CatVod 的 Java 爬虫依赖客户端自带的 dex 运行环境（`Omnibox.jar`、`custom_spider.jar` 那种），纯 Go 服务端没法执行；就算硬塞一个 JVM 也不现实（还要处理爬虫对 Android API 的依赖）。这类源请在 OK影视、影视仓里单独添加。**JS/Python 爬虫是支持的**，见上一节。
+**`csp_xxx` / jar 爬虫为什么没做**：CatVod 的 Java 爬虫依赖客户端自带的 dex 运行环境（`custom_spider.jar` 那种），纯 Go 服务端没法执行；就算硬塞一个 JVM 也不现实（还要处理爬虫对 Android API 的依赖）。这类源请在 OK影视、影视仓里单独添加。**JS/Python 爬虫是支持的**，见上一节。
 
 **解析服务从哪来**：没有稳定的公共列表——这类服务寿命通常只有几个月，预置了很快失效反而误导。自己找的话，搜 `TVBox 解析接口`、`影视 解析 API`、`jx 解析接口`，或者在现成的 TVBox 配置 JSON 里看 `flags` 数组，把里面的地址照抄过来测。也可以自建（搜 `TVBox parse 自建`）。
 

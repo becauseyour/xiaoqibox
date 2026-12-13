@@ -70,11 +70,11 @@
       <div class="pick-box">
         <div class="pick-head">
           <b>影视源</b>
-          <span class="muted small">不勾 = 全部 · 右侧可改名</span>
+          <span class="muted small">不勾 = 全部 · 首页=客户端打开先显示 · 改名</span>
         </div>
         <div class="pick-list">
           {{range .SitePicks}}
-            <div class="pick-item">
+            <div class="pick-item {{if eq $.HomeSite .Name}}is-home{{end}}">
               <label class="pick-main">
                 <input type="checkbox" name="sites" value="{{.Name}}"
                   {{if has $.EditSites .Name}}checked{{end}}>
@@ -84,12 +84,19 @@
                 </span>
                 {{if not .Enabled}}<span class="pick-off">已停用</span>{{end}}
               </label>
+              <label class="home-pick" title="设为首页：客户端订阅后首页显示这个源">
+                <input type="radio" name="home_site" value="{{.Name}}"
+                  {{if eq $.HomeSite .Name}}checked{{end}}>首页
+              </label>
               <input class="alias-inp" type="text" name="sa:{{.Name}}" value="{{.Alias}}"
                      placeholder="改名" title="只改客户端里显示的名字，接口仍用原名">
             </div>
           {{else}}
             <p class="muted small">还没有资源站，先去「资源站」加几个。</p>
           {{end}}
+          <label class="home-pick home-none" title="不固定首页，客户端默认显示第一个源">
+            <input type="radio" name="home_site" value="" {{if not .HomeSite}}checked{{end}}>不固定（默认第一个）
+          </label>
         </div>
       </div>
 
@@ -139,7 +146,7 @@
       <tr>
         <td class="nowrap"><b>{{.Name}}</b><div class="mono muted tiny">/sub/{{.Slug}}</div></td>
         <td class="nowrap small">{{.OwnerName}}</td>
-        <td class="sub-txt">{{.SiteNamesShow}}</td>
+        <td class="sub-txt">{{.SiteNamesShow}}{{if .HomeShow}}<div class="home-badge">首页：{{.HomeShow}}</div>{{end}}</td>
         <td class="sub-txt">{{.LiveNamesShow}}</td>
         <td class="mono ellipsis" style="max-width:300px" title="{{.TVBoxURL}}">{{.TVBoxURL}}</td>
         <td class="nowrap">{{if .Enabled}}<span class="tag ok">启用</span>{{else}}<span class="tag">停用</span>{{end}}</td>
@@ -192,4 +199,13 @@
   });
 })();
 </script>
+<style>
+/* 固定首页：选中行高亮 + 首页单选 + 列表首页标记 */
+.pick-item.is-home { background: rgba(106,170,255,.10); box-shadow: inset 2px 0 var(--accent, #6af); }
+.home-pick { display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; font-size: 11px; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.home-pick input { margin: 0; accent-color: var(--accent, #6af); cursor: pointer; }
+.home-pick:hover { color: var(--accent, #6af); }
+.home-none { padding: 6px 8px 2px; }
+.home-badge { display: inline-block; margin-top: 3px; padding: 1px 6px; font-size: 11px; border-radius: 5px; color: var(--accent, #6af); background: rgba(106,170,255,.12); }
+</style>
 {{end}}

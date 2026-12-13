@@ -60,10 +60,10 @@ func main() {
 		log.Fatalf("数据库升级失败: %v", err)
 	}
 	if err := st.SeedSites(); err != nil {
-		log.Printf("初始化资源站失败: %v", err)
+		logx.Warnf("初始化资源站失败", logx.Fields{"err": err})
 	}
 	if err := st.SeedLiveSources(); err != nil {
-		log.Printf("初始化直播源失败: %v", err)
+		logx.Warnf("初始化直播源失败", logx.Fields{"err": err})
 	}
 
 	// 运维参数：重置管理员密码
@@ -91,7 +91,7 @@ func main() {
 		}
 		_ = st.SetUserStatus(u.ID, store.StatusActive)
 		_ = st.SetUserRole(u.ID, store.RoleAdmin)
-		log.Printf("管理员 %s 的新密码：%s", u.Username, pwd)
+		logx.Infof("管理员密码已重置", logx.Fields{"user": u.Username, "password": pwd})
 		return
 	}
 
@@ -173,7 +173,7 @@ func main() {
 	}
 
 	go func() {
-		log.Printf("监听 http://0.0.0.0:%s", cfg.Port)
+		logx.Infof("开始监听", logx.Fields{"addr": "0.0.0.0:" + cfg.Port})
 		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("HTTP 服务启动失败: %v", err)
 		}
@@ -183,17 +183,17 @@ func main() {
 	go func() {
 		time.Sleep(2 * time.Second)
 		base := srv.PublicBase()
-		log.Printf("当前订阅基址：%s（用浏览器打开页面后会自动校准为实际访问地址）", base)
-		log.Printf("客户端订阅地址：%s/playlist.m3u?token=<在「我的」页面查看>", base)
+		logx.Infof("当前订阅基址", logx.Fields{"base": base, "hint": "用浏览器打开页面后会自动校准为实际访问地址"})
+		logx.Infof("客户端订阅地址", logx.Fields{"url": base + "/playlist.m3u", "token": "在「我的」页面查看"})
 		if strings.Contains(base, "127.0.0.1") {
-			log.Printf("提示：未能自动探测公网 IP，用浏览器从外网打开一次页面即可自动校准；也可设 XQ_PUBLIC_BASE=http://你的IP:%s", cfg.Port)
+			logx.Warnf("未能自动探测公网 IP", logx.Fields{"hint": "用浏览器从外网打开一次页面即可自动校准，或设 XQ_PUBLIC_BASE", "port": cfg.Port})
 		}
 	}()
 
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
-	log.Printf("收到退出信号，正在关闭...")
+	logx.Infof("收到退出信号，正在关闭", nil)
 	cancel()
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer shutdownCancel()

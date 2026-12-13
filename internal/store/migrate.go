@@ -2,7 +2,8 @@ package store
 
 import (
 	"fmt"
-	"log"
+
+	"github.com/becauseyour/xiaoqibox/internal/logx"
 )
 
 // 迁移版本表。
@@ -59,7 +60,7 @@ func (s *Store) Migrate() error {
 			m.version, now()); err != nil {
 			return fmt.Errorf("迁移 v%d 已完成但记账失败: %w", m.version, err)
 		}
-		log.Printf("数据库已升级到 v%d：%s", m.version, m.desc)
+		logx.Infof("数据库结构已升级", logx.Fields{"version": m.version, "desc": m.desc})
 	}
 	return nil
 }

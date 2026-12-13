@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -13,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/becauseyour/xiaoqibox/internal/logx"
 	"github.com/becauseyour/xiaoqibox/internal/store"
 )
 
@@ -87,8 +87,13 @@ func NewManager(st *store.Store, dataDir string, interval time.Duration, speedte
 	}
 }
 
+// logf 统一走 Info 级，前缀带上「直播」便于 grep。
+//
+// 这里保留 Printf 风格而不是逐条改成字段：调用点较多且多为叙述性句子
+// （「正在拉取 x」「跳过 y」），改成 k=v 反而更难读。关键是走 logx，
+// 这样 debug 级别下能被过滤掉，也统一带上时间戳。
 func (m *Manager) logf(format string, args ...any) {
-	log.Printf("[直播] "+format, args...)
+	logx.Infof(fmt.Sprintf("[直播] "+format, args...), nil)
 }
 
 func (m *Manager) cachePath() string    { return filepath.Join(m.dataDir, "channels.json") }

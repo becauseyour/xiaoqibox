@@ -41,6 +41,12 @@ func newTestEnv(t *testing.T, tweak func(*config.Config)) *testEnv {
 		t.Fatalf("打开数据库失败: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
+	// 生产环境启动时一定会跑 Migrate，测试环境也要跑，否则表结构永远停在
+	// 初始版本：后续版本补上的列（sites.kind 等）在测试里不存在，凡是写
+	// 站点的用例都会因为「no column named kind」挂掉，而线上却正常。
+	if err := st.Migrate(); err != nil {
+		t.Fatalf("数据库迁移失败: %v", err)
+	}
 
 	cfg := &config.Config{
 		Port:      "7812",

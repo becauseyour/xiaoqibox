@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"html/template"
 	"io/fs"
-	"log"
 	"net"
 	"net/http"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,6 +19,7 @@ import (
 	"github.com/becauseyour/xiaoqibox/internal/config"
 	"github.com/becauseyour/xiaoqibox/internal/epg"
 	"github.com/becauseyour/xiaoqibox/internal/live"
+	"github.com/becauseyour/xiaoqibox/internal/logx"
 	"github.com/becauseyour/xiaoqibox/internal/metrics"
 	"github.com/becauseyour/xiaoqibox/internal/spider"
 	"github.com/becauseyour/xiaoqibox/internal/store"
@@ -375,7 +376,12 @@ func (s *Server) Handler() http.Handler {
 
 		defer func() {
 			if rec := recover(); rec != nil {
-				log.Printf("[web] panic %s %s: %v", r.Method, r.URL.Path, rec)
+				logx.Errorf("请求处理 panic", logx.Fields{
+					"method": r.Method,
+					"path":   r.URL.Path,
+					"panic":  rec,
+					"stack":  string(debug.Stack()),
+				})
 				s.renderError(w, r, http.StatusInternalServerError, "服务异常，请稍后重试")
 			}
 		}()
@@ -490,7 +496,7 @@ func (s *Server) siteName() string {
 func (s *Server) render(c *Ctx, page string, data map[string]any) {
 	t, ok := s.pages[page]
 	if !ok {
-		log.Printf("[web] 未知模板: %s", page)
+		logx.Errorf("模板不存在", logx.Fields{"page": page})
 		http.Error(c.W, "模板缺失", http.StatusInternalServerError)
 		return
 	}
@@ -504,7 +510,7 @@ func (s *Server) render(c *Ctx, page string, data map[string]any) {
 	}
 	c.W.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := t.ExecuteTemplate(c.W, layout, base); err != nil {
-		log.Printf("[web] 渲染 %s 失败: %v", page, err)
+		logx.Errorf("模板渲染失败", logx.Fields{"page": page, "err": err})
 	}
 }
 
@@ -544,7 +550,7 @@ func (c *livePageCache) set(key, body string) {
 func (s *Server) renderLive(c *Ctx) {
 	t, ok := s.pages["live"]
 	if !ok {
-		log.Printf("[web] 未知模板: live")
+		logx.Errorf("模板不存在", logx.Fields{"page": "live"})
 		http.Error(c.W, "模板缺失", http.StatusInternalServerError)
 		return
 	}
@@ -557,7 +563,7 @@ func (s *Server) renderLive(c *Ctx) {
 		data["Base"] = s.PublicBase()
 		var b strings.Builder
 		if err := t.ExecuteTemplate(&b, "content", data); err != nil {
-			log.Printf("[web] 渲染 live 失败: %v", err)
+			logx.Errorf("模板渲染失败", logx.Fields{"page": "live", "err": err})
 			return
 		}
 		frag = b.String()
@@ -571,7 +577,7 @@ func (s *Server) renderLive(c *Ctx) {
 	base["RenderedContent"] = template.HTML(frag)
 	c.W.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := t.ExecuteTemplate(c.W, "base.html", base); err != nil {
-		log.Printf("[web] 渲染 live 失败: %v", err)
+		logx.Errorf("模板渲染失败", logx.Fields{"page": "live", "err": err})
 	}
 }
 
@@ -818,6 +824,6 @@ func (s *Server) observeHost(r *http.Request) {
 	s.observedBase = base
 	s.observedMu.Unlock()
 	if changed {
-		log.Printf("订阅地址已按访问方式校准为 %s", base)
+		logx.Infof("订阅地址已按访问方式校准", logx.Fields{"base": base})
 	}
 }

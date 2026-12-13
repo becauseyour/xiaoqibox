@@ -3,6 +3,7 @@ package live
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -180,6 +181,52 @@ func (m *Manager) Sync(ctx context.Context) error {
 	return err
 }
 
+// ErrSyncBusy 另一轮同步正在进行。
+var ErrSyncBusy = errors.New("同步正在进行中")
+
+// syncRetryWindow 抢不到同步锁时最多等多久。等这么久只是为了让「改完地址」
+// 那一轮排在当前这轮后面执行一次，而不是被直接丢掉。
+const syncRetryWindow = 3 * time.Minute
+
+// SyncOrRetry 等当前这轮同步结束后再跑一轮强制全量同步；等不到就放弃。
+//
+// 在「源配置刚被改动」的地方用它：改动必须在随后的一轮里生效，直接 Sync 碰巧
+// 撞上定时同步会被拒掉，用户看到的就是「改了没反应」。
+func (m *Manager) SyncOrRetry(ctx context.Context) error {
+	deadline := time.Now().Add(syncRetryWindow)
+	for {
+		err := m.Sync(ctx)
+		if !errors.Is(err, ErrSyncBusy) {
+			return err
+		}
+		if time.Now().After(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(3 * time.Second):
+		}
+	}
+}
+
+// tryLockSync 抢同步锁；已有同步在跑时返回 false。
+func (m *Manager) tryLockSync() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.syncing {
+		return false
+	}
+	m.syncing = true
+	return true
+}
+
+func (m *Manager) unlockSync() {
+	m.mu.Lock()
+	m.syncing = false
+	m.mu.Unlock()
+}
+
 // syncAuto 定时检查，只拉取已到更新点的源；返回是否有源实际刷新。
 func (m *Manager) syncAuto(ctx context.Context) (bool, error) {
 	return m.sync(ctx, false)
@@ -188,18 +235,13 @@ func (m *Manager) syncAuto(ctx context.Context) (bool, error) {
 // sync 执行一次同步：force=true 拉全部源，否则只拉到期的源，
 // 未到期的源沿用上一次缓存。返回是否有源实际被拉取。
 func (m *Manager) sync(ctx context.Context, force bool) (bool, error) {
-	m.mu.Lock()
-	if m.syncing {
-		m.mu.Unlock()
-		return false, fmt.Errorf("同步正在进行中")
+	// 「另一轮同步进行中」不是错误，必须单列。以前和真正的失败共用一个 error
+	// 返回：管理端改完地址立刻触发的那一轮，碰上定时同步就会被吞掉，而
+	// 「同步」按钮拿到 error 还会跳过测速，表现是点了一次什么也没发生。
+	if !m.tryLockSync() {
+		return false, ErrSyncBusy
 	}
-	m.syncing = true
-	m.mu.Unlock()
-	defer func() {
-		m.mu.Lock()
-		m.syncing = false
-		m.mu.Unlock()
-	}()
+	defer m.unlockSync()
 
 	start := time.Now()
 	infos := m.sourceInfos()
@@ -644,9 +686,17 @@ func (m *Manager) Speedtest(ctx context.Context) {
 	trimmed := KeepFastest(channels, latency, m.keep)
 	// 同时按源各自精简一份：订阅方案里只选某个源时，用的是这份，
 	// 不会被别的源的线路挤掉。
+	//
+	// 整轮一条都没测通（并发被占满、临时断网、出口被限速）时，不拿空结果去
+	// 覆盖这份数据：否则每个源都会变成空列表，而「数量骤减」保护看不见它，
+	// 下一轮同步会把所有源当成从没拉过而全部重拉。这种情况保留精简前的列表。
 	bySrc := map[string][]Channel{}
 	for name, list := range groupBySource(channels) {
-		bySrc[name] = KeepFastest(list, latency, m.keep)
+		if len(latency) > 0 {
+			bySrc[name] = KeepFastest(list, latency, m.keep)
+		} else {
+			bySrc[name] = list
+		}
 	}
 	m.mu.Lock()
 	m.bySource = bySrc

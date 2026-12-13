@@ -21,13 +21,27 @@ func (s *Server) handleStatic(c *Ctx) {
 	s.static.ServeHTTP(c.W, c.R)
 }
 
+// safeNextPath 只接受站内绝对路径。
+//
+// 浏览器会把 Location 里的反斜杠当成斜杠，所以 "/\\evil.com" 实际等价于
+// "//evil.com"（协议相对地址），构成开放重定向；顺便挡掉 CR/LF 防头注入。
+func safeNextPath(p string) string {
+	if p == "" || p[0] != '/' || strings.HasPrefix(p, "//") {
+		return "/"
+	}
+	if strings.ContainsAny(p, "\\\r\n\t") {
+		return "/"
+	}
+	return p
+}
+
 func (s *Server) handleLoginPage(c *Ctx) {
 	if u := s.userFromRequest(c.R); u != nil && !u.IsBanned() {
 		http.Redirect(c.W, c.R, "/", http.StatusFound)
 		return
 	}
 	data := map[string]any{
-		"Next": c.Query("next"),
+		"Next": safeNextPath(c.Query("next")),
 	}
 	switch c.Query("err") {
 	case "banned":
@@ -49,13 +63,7 @@ func (s *Server) handleLoginPost(c *Ctx) {
 	}
 	username := c.Form("username")
 	password := c.Form("password")
-	next := c.Form("next")
-	if next == "" {
-		next = "/"
-	}
-	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
-		next = "/"
-	}
+	next := safeNextPath(c.Form("next"))
 
 	u, err := s.st.UserByName(username)
 	if err != nil || !auth.CheckPassword(u.PasswordHash, password) {

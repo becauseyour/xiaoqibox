@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -343,5 +344,45 @@ func TestUpgradeDefaultLiveSources(t *testing.T) {
 	again, _ := st.ListLiveSources(false)
 	if len(again) != 2 {
 		t.Fatalf("重复升级改变了数量: %d", len(again))
+	}
+}
+
+// TestUpdateLiveSourceNameConflict 改成已存在的名字要报 ErrNameExists，
+// 管理端才能提示「名字被占用」而不是「源可能已被删除」。
+func TestUpdateLiveSourceNameConflict(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	if err := st.AddLiveSource("甲", "https://x/a.m3u", "", true, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddLiveSource("乙", "https://x/b.m3u", "", true, 0); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := st.ListLiveSources(false)
+	a, b := list[0], list[1]
+
+	// 改名撞车：不管地址改没改，都要能识别成重名
+	if err := st.UpdateLiveSource(b.ID, "甲", "https://x/b.m3u"); !errors.Is(err, ErrNameExists) {
+		t.Fatalf("只改名撞车未识别: %v", err)
+	}
+	if err := st.UpdateLiveSource(b.ID, "甲", "https://x/new.m3u"); !errors.Is(err, ErrNameExists) {
+		t.Fatalf("改名同时改地址撞车未识别: %v", err)
+	}
+	// 撞车失败不能把数据写坏
+	got, _ := st.LiveSourceByID(b.ID)
+	if got.Name != "乙" || got.URL != "https://x/b.m3u" || got.URLChangedAt != 0 {
+		t.Fatalf("失败的重命名改动了数据: %+v", got)
+	}
+	// 自己保持原名保存不算撞车
+	if err := st.UpdateLiveSource(a.ID, "甲", "https://x/a.m3u"); err != nil {
+		t.Fatalf("原名保存被误判为重名: %v", err)
+	}
+	// 新增同名也要能识别
+	if err := st.AddLiveSource("甲", "https://x/c.m3u", "", true, 0); !errors.Is(err, ErrNameExists) {
+		t.Fatalf("新增同名未识别: %v", err)
 	}
 }

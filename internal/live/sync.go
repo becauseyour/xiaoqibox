@@ -135,6 +135,9 @@ type srcInfo struct {
 	Name     string
 	URL      string
 	Interval time.Duration // 有效间隔：源单独设置优先，否则全局
+	// URLChangedAt 地址最后一次被修改的时间。晚于缓存拉取时间就说明
+	// 缓存数据是旧地址拉回来的，不能再拿来比较。
+	URLChangedAt int64
 }
 
 // sourceInfos 取出启用的源（保持入库顺序）及各自有效更新间隔。
@@ -152,7 +155,7 @@ func (m *Manager) sourceInfos() []srcInfo {
 		if iv <= 0 {
 			iv = 24 * time.Hour
 		}
-		out = append(out, srcInfo{Name: s.Name, URL: s.URL, Interval: iv})
+		out = append(out, srcInfo{Name: s.Name, URL: s.URL, Interval: iv, URLChangedAt: s.URLChangedAt})
 	}
 	return out
 }
@@ -248,7 +251,26 @@ func (m *Manager) sync(ctx context.Context, force bool) (bool, error) {
 	for k, v := range m.bySource {
 		cachedBySource[k] = append([]Channel(nil), v...)
 	}
+	fetchedAt := make(map[string]int64, len(m.fetchedAt))
+	for k, v := range m.fetchedAt {
+		fetchedAt[k] = v
+	}
 	m.mu.RUnlock()
+
+	// 地址改过之后拉回来的频道数往往比旧地址少很多，留着旧数据会让下面的
+	// 「数量骤减」保护把新地址误判成源站异常，改了不生效。这里先把这些源的
+	// 旧数据踢出比较；只用「地址修改时间晚于上次成功拉取时间」判定，重启后
+	// 依然有效，老库（url_changed_at=0）也不会被误伤。
+	switched := switchedSources(infos, fetchedAt, results)
+	for _, name := range switched {
+		delete(cachedBySource, name)
+		m.mu.Lock()
+		delete(m.fetchedAt, name)
+		m.mu.Unlock()
+	}
+	if len(switched) > 0 {
+		m.logf("源地址有变更，旧缓存作废：%s", strings.Join(switched, "、"))
+	}
 
 	mode := "在线更新"
 	// 到期源全部失败且没有任何缓存 -> 真的没数据
@@ -317,6 +339,29 @@ func (m *Manager) sync(ctx context.Context, force bool) (bool, error) {
 	m.logf("发布完成：%d 条线路 / %d 个频道 / %d 个分组（%s，耗时 %.1fs）",
 		lines, uniq, len(groups), mode, time.Since(start).Seconds())
 	return true, nil
+}
+
+// switchedSources 找出「缓存建立之后地址又被改过」的源，且本次拉取成功。
+//
+// 判断依据是地址修改时间晚于上次成功拉取时间：这时缓存里的频道是旧地址拉回来
+// 的，如果继续拿它参与「数量骤减」比较，新地址（通常频道少很多）会被判成源站
+// 异常，整批退回旧缓存——表现为「改了地址却没生效」。时间存在库里，重启后
+// 依然有效；老库该字段为 0，永远不满足条件，不会误伤既有缓存。
+// 拉取失败时不动旧数据，宁可先留着也不要把一个源清空。
+func switchedSources(infos []srcInfo, fetchedAt map[string]int64, results []SourceResult) []string {
+	var out []string
+	for _, s := range infos {
+		if s.URLChangedAt <= 0 || s.URLChangedAt <= fetchedAt[s.Name] {
+			continue
+		}
+		for _, r := range results {
+			if r.Name == s.Name && r.Err == nil {
+				out = append(out, s.Name)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // groupBySource 按直播源名称分桶。

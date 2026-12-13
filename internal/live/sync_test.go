@@ -1,6 +1,7 @@
 package live
 
 import (
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -132,5 +133,48 @@ func TestCacheDirUsesDataDir(t *testing.T) {
 	m := NewManager(st, dir, time.Hour, false, 2)
 	if m.cachePath() != filepath.Join(dir, "live", "channels.json") {
 		t.Fatalf("缓存路径不对: %s", m.cachePath())
+	}
+}
+
+// TestSwitchedSources 地址改过之后，旧缓存必须作废，否则「数量骤减」保护
+// 会把新地址当成源站异常，导致改了地址却没生效。
+func TestSwitchedSources(t *testing.T) {
+	infos := []srcInfo{
+		{Name: "甲", URL: "https://a/new.m3u", URLChangedAt: 100}, // 改完还没成功拉过
+		{Name: "乙", URL: "https://b/same.m3u", URLChangedAt: 0},  // 从没改过（含老库）
+		{Name: "丙", URL: "https://c/ok.m3u", URLChangedAt: 100},  // 改过，之后已成功拉过一次
+		{Name: "丁", URL: "https://d/broken.m3u", URLChangedAt: 300},
+	}
+	fetchedAt := map[string]int64{
+		"甲": 50,  // 拉取早于改地址 -> 缓存是旧地址的
+		"乙": 200, //
+		"丙": 200, // 拉取晚于改地址 -> 已经是最新数据
+		"丁": 50,
+	}
+	results := []SourceResult{
+		{Name: "甲", Err: nil},
+		{Name: "乙", Err: nil},
+		{Name: "丙", Err: nil},
+		{Name: "丁", Err: errors.New("timeout")}, // 新地址拉不到，先留着旧数据
+	}
+	got := switchedSources(infos, fetchedAt, results)
+	if len(got) != 1 || got[0] != "甲" {
+		t.Fatalf("应只作废「甲」，实际: %v", got)
+	}
+
+	// 没有拉取记录（新库/首次启动）时，改过地址的源也算变更
+	if n := switchedSources(infos[:1], map[string]int64{}, results); len(n) != 1 {
+		t.Fatalf("无拉取记录时应作废: %v", n)
+	}
+
+	// 全部拉取失败时也不作废，保留旧数据
+	allFail := []SourceResult{
+		{Name: "甲", Err: errors.New("x")},
+		{Name: "乙", Err: errors.New("x")},
+		{Name: "丙", Err: errors.New("x")},
+		{Name: "丁", Err: errors.New("x")},
+	}
+	if n := switchedSources(infos, fetchedAt, allFail); len(n) != 0 {
+		t.Fatalf("拉取失败不该作废: %v", n)
 	}
 }

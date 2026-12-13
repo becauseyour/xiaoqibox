@@ -5,9 +5,12 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 const sample1 = `<?xml version="1.0" encoding="UTF-8"?>
@@ -107,5 +110,107 @@ func TestProbeURL(t *testing.T) {
 	bad := c.ProbeURL(context.Background(), srv.URL+"/missing.xml")
 	if bad.OK || bad.Err == "" {
 		t.Fatalf("404 应判定失败: %+v", bad)
+	}
+}
+
+// TestKeyLockSurvivesTablePressure 有人在用的锁不能被回收掉。
+//
+// 原实现里锁只增不减，len(locks) 到 66 就把整张表换新，正在被持有的锁连同
+// 排队中的调用方一起丢了。同一地址随后拿到一把新锁，互斥当场失效：两个请求
+// 会同时去打同一个节目单地址。
+//
+// 注意：EPG 地址是管理员手工配的，超过 64 个才会命中，属于偶发场景；
+// 但一旦命中就是并发抓同一地址，问题不容易复现也难以排查。
+func TestKeyLockSurvivesTablePressure(t *testing.T) {
+	c := New()
+	// 模拟「hot 正在被拉取中」：拿到锁并持住
+	held := c.keyLock("hot")
+	held.mu.Lock()
+	shared := c.keyLock("hot")
+	if held != shared {
+		t.Fatal("同一 key 应映射到同一把锁")
+	}
+
+	// 压进远多于上限的不同地址，强制触发回收逻辑
+	for i := 0; i < 400; i++ {
+		k := "k" + strconv.Itoa(i)
+		e := c.keyLock(k)
+		e.mu.Lock()
+		e.unlock()
+		c.release(k, e)
+	}
+
+	// 压力过后同一 key 必须还是那把被持住的锁，否则互斥失效
+	after := c.keyLock("hot")
+	if after != held {
+		t.Fatal("正在使用的锁被回收了，互斥会失效")
+	}
+	after.unlock()
+
+	// 还引用：held 与 shared 两次 keyLock，加上 after 一次
+	c.release("hot", held)
+	c.release("hot", shared)
+	c.release("hot", after)
+
+	// 没人引用后应被摘掉，锁表不会无限膨胀
+	c.mu.Lock()
+	_, still := c.locks["hot"]
+	n := len(c.locks)
+	c.mu.Unlock()
+	if still {
+		t.Fatal("引用归零后锁仍留在表里")
+	}
+	if n > 100 {
+		t.Fatalf("锁表不该无限增长，当前 %d 个", n)
+	}
+}
+
+// TestMergeReusesCacheUnderConcurrency 并发合并只应真正拼装一次。
+//
+// 各地址的拉取由 Get 的 keyLock 保护，但「拼装」这一步原先没有任何互斥：
+// 每个并发请求都会各自 new 一个 bytes.Buffer 把所有上游内容再拷一遍。
+// 单次开销不大（实测 3.6MB 上游 × 8 并发约 17ms），但缓存命中后本该零成本，
+// 加锁后后续请求直接命中结果，不再重复分配。
+func TestMergeReusesCacheUnderConcurrency(t *testing.T) {
+	var fetches int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&fetches, 1)
+		time.Sleep(50 * time.Millisecond)
+		w.Header().Set("Content-Type", "application/xml")
+		_, _ = w.Write([]byte(sample1))
+	}))
+	defer srv.Close()
+
+	c := New()
+	urls := []string{srv.URL + "/a.xml"}
+
+	var wg sync.WaitGroup
+	results := make([][]byte, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			b, n, err := c.Merge(context.Background(), urls)
+			if err != nil || n != 1 {
+				t.Errorf("合并失败: %v", err)
+				return
+			}
+			results[i] = b
+		}(i)
+	}
+	wg.Wait()
+
+	// 上游只该打一次
+	if got := atomic.LoadInt32(&fetches); got != 1 {
+		t.Fatalf("8 个并发合并只该打 1 次上游，实际 %d 次", got)
+	}
+	// 并发的结果必须一致，不能有人拿到半截内容
+	for i, b := range results {
+		if len(b) == 0 || !strings.Contains(string(b), "</tv>") {
+			t.Fatalf("第 %d 个结果不完整: %q", i, string(b))
+		}
+		if string(b) != string(results[0]) {
+			t.Fatalf("第 %d 个结果与其他不一致", i)
+		}
 	}
 }

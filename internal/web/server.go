@@ -2,9 +2,7 @@ package web
 
 import (
 	"compress/gzip"
-	"context"
 	"embed"
-	"errors"
 	"fmt"
 	"html/template"
 	"io/fs"
@@ -823,7 +821,3 @@ func (s *Server) observeHost(r *http.Request) {
 		log.Printf("订阅地址已按访问方式校准为 %s", base)
 	}
 }
-
-// ensure context import used
-var _ = context.Background
-var _ = errors.Is

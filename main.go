@@ -111,6 +111,11 @@ func main() {
 	if created && adminPwd == "admin" {
 		_ = st.SetDefaultPwd(1, true)
 	}
+	// 与上面那句呼应：显式指定了强密码的账号不该继续挂「请修改默认密码」
+	// 的横幅。反过来，把密码改回 admin 时也要把标记补回来，否则提醒就丢了。
+	if created && adminPwd != "admin" && adminPwd != "" {
+		_ = st.SetDefaultPwd(1, false)
+	}
 	// 老库升级：密码仍是 admin 的历史账号补上提醒标记（只校验一次，不常驻）。
 	users, _ := st.ListUsers()
 	for i := range users {

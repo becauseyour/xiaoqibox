@@ -122,17 +122,27 @@ func (s *Server) cmsDetail(ctx context.Context, c *Ctx, sp *vod.SpiderSite, ids 
 	}
 
 	// 逐集解析成直链：爬虫的 play 多数是纯函数，但每次都要起进程，
-	// 所以并发做，最多等 20 秒，超时的集保留原地址。
+	// 所以并发做，超时的集保留原地址。
+	//
+	// deadline 必须放在线路循环外面：以前把它写在循环里，每条线路都重新给
+	// 25 秒，而线路之间是串行 wg.Wait()。十来个线路就能轻松超过外层 40 秒的
+	// ctx，之后每条线路的 c2 一创建就已过期，爬虫白起一遍进程、解析必然失败，
+	// 客户端拿到的全是没解析过的原地址。改成全局一个预算，各线路共享。
+	deadline := time.Now().Add(25 * time.Second)
 	froms := make([]string, 0, len(v.Lines))
 	urls := make([]string, 0, len(v.Lines))
 	for _, line := range v.Lines {
 		eps := make([]string, len(line.Episodes))
 		var wg sync.WaitGroup
 		sem := make(chan struct{}, 8)
-		deadline := time.Now().Add(25 * time.Second)
+		// 预算用完就只填原始地址，不再起进程空转
+		budgetGone := time.Now().After(deadline)
 		for i, ep := range line.Episodes {
 			eps[i] = ep.Name + "$" + ep.URL
 			raw := ep.URL
+			if budgetGone {
+				continue
+			}
 			// 已经是 http 直链、且看着像媒体文件，就不折腾了
 			if strings.HasPrefix(raw, "http") && looksLikeMedia(raw) {
 				continue

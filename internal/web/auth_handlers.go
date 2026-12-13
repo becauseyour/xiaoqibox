@@ -1,10 +1,12 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/becauseyour/xiaoqibox/internal/auth"
 	"github.com/becauseyour/xiaoqibox/internal/store"
@@ -12,9 +14,31 @@ import (
 
 var reUsername = regexp.MustCompile(`^[a-zA-Z0-9_]{3,20}$`)
 
+// handleHealth 供容器健康检查与外部拨测使用。
+//
+// 之前无条件返回 ok，进程活着但数据库锁死 / 磁盘满时也照样报健康，
+// 编排层不会重启，用户看到的是页面一直转圈。现在真的查一次库。
+// 只回 status 与简短的 error 分类，不把内部路径和 SQL 错误细节吐给外部。
 func (s *Server) handleHealth(c *Ctx) {
-	c.W.Header().Set("Content-Type", "application/json")
-	c.W.Write([]byte(`{"status":"ok"}`))
+	c.W.Header().Set("Content-Type", "application/json; charset=utf-8")
+	c.W.Header().Set("Cache-Control", "no-store")
+
+	ctx, cancel := context.WithTimeout(c.R.Context(), 2*time.Second)
+	defer cancel()
+
+	if err := s.st.DB().PingContext(ctx); err != nil {
+		c.W.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = c.W.Write([]byte(`{"status":"degraded","db":"unreachable"}`))
+		return
+	}
+	// Ping 只证明连接可用；再跑一条最轻的语句，确认库不是只读或锁死状态。
+	var one int
+	if err := s.st.DB().QueryRowContext(ctx, `SELECT 1`).Scan(&one); err != nil {
+		c.W.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = c.W.Write([]byte(`{"status":"degraded","db":"unusable"}`))
+		return
+	}
+	_, _ = c.W.Write([]byte(`{"status":"ok","db":"ok"}`))
 }
 
 func (s *Server) handleStatic(c *Ctx) {

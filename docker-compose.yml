@@ -8,13 +8,33 @@ services:
     volumes:
       # 数据库、直播缓存、会话密钥都在这里，备份就复制这个目录
       - ./data:/app/data
+
+    # 健康检查：镜像里已内置 HEALTHCHECK，这里显式写一遍是为了让 compose
+    # 自己也能感知状态（docker compose ps 会显示 healthy/unhealthy），
+    # 并且方便你按需调参。endpoint 会真的查一次数据库，不是只回 ok。
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:7812/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+    # 日志轮转：默认 json-file 驱动不设上限，跑久了能把宿主机磁盘写满。
+    # 访问日志每条请求一行，量大时尤其危险。
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
     environment:
       - TZ=Asia/Shanghai
       - SERVER_PORT=7812
 
       # ===== 管理员账号 =====
-      # 首次启动会创建管理员；这里留空则自动生成随机密码并打印到日志。
-      # 想指定密码就取消下面注释（仅首次创建时生效，之后改密码请到网页里改）。
+      # 首次启动创建管理员，未设置时用户名和密码都是 admin，登录后页面会
+      # 一直挂横幅提醒改密。想一步到位就取消下面注释设个强密码（仅首次
+      # 创建时生效，之后改密码请到网页里改）。
       # - XQ_ADMIN_PASSWORD=换成你自己的密码
       # - XQ_ADMIN_USER=admin
 

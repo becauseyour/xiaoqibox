@@ -362,6 +362,14 @@ curl -s -o /dev/null -w "%{http_code}\n" http://你的公网IP:7812/health
 
 返回 `200` 即通。`000` 多半是安全组没放行。
 
+`/health` 会真的查一次数据库，不是只回固定值：
+
+```json
+{"status":"ok","db":"ok"}
+```
+
+数据库打不开或不可用时返回 **503** 与 `{"status":"degraded","db":"unreachable"}`，2 秒超时。镜像内置了 `HEALTHCHECK`，`docker ps` 的 STATUS 列会显示 `healthy` / `unhealthy`；用 compose 启动时 `docker compose ps` 同样能看出来。进程活着但库锁死这类情况，这里能第一时间暴露出来，而不是等用户报“页面一直转圈”。
+
 > 订阅地址默认自动探测 + 按你首次从外网访问时的 Host 校准。如果服务器有多个出口 IP，探测结果可能不准，此时加 `-e XQ_PUBLIC_BASE=http://你实际用的IP:7812` 固定下来。端口被映射（例如外部 65333 → 容器 7812）时也无需手填，用外部地址打开一次页面即可。
 
 ---

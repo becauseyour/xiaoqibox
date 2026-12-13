@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"html/template"
 	"net/http"
 	"net/http/httptest"
@@ -359,5 +360,46 @@ func TestNormalizePath(t *testing.T) {
 		if got := normalizePath(in); got != want {
 			t.Fatalf("normalizePath(%q) = %q，期望 %q", in, got, want)
 		}
+	}
+}
+
+func TestHealthReportsOKWhenDBUsable(t *testing.T) {
+	env := newTestEnv(t, nil)
+	w := env.get(t, "/health", 0)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("库可用时应 200，得到 %d", w.Code)
+	}
+	var body struct {
+		Status string `json:"status"`
+		DB     string `json:"db"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("响应不是合法 JSON: %v（%s）", err, w.Body.String())
+	}
+	if body.Status != "ok" || body.DB != "ok" {
+		t.Fatalf("期望 status=ok db=ok，得到 %+v", body)
+	}
+}
+
+func TestHealthReports503WhenDBClosed(t *testing.T) {
+	env := newTestEnv(t, nil)
+	// 关掉底层连接，模拟数据库不可用（磁盘故障、文件被删等）。
+	if err := env.st.Close(); err != nil {
+		t.Fatalf("关闭数据库失败: %v", err)
+	}
+
+	w := env.get(t, "/health", 0)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("库不可用时应 503，得到 %d", w.Code)
+	}
+	var body struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("响应不是合法 JSON: %v", err)
+	}
+	if body.Status == "ok" {
+		t.Fatal("库不可用时不应返回 status=ok")
 	}
 }

@@ -561,11 +561,23 @@ func (s *Server) PublicBase() string {
 	return s.cfg.BaseURL(s.BaseIP())
 }
 
+// internalHostSuffix 集群内常用的主机名后缀，永远不该被当成对外地址。
+var internalHostSuffix = []string{
+	".local", ".internal", ".localdomain", ".lan", ".home.arpa",
+	".svc", ".svc.cluster.local", ".cluster.local", ".localhost",
+}
+
 // observeHost 从客户端实际访问用的 Host 学习对外地址。
 // 常见于宝塔/NAT 端口映射：容器里监听 7812，外面映射成 65333，
 // 光靠探测公网 IP 拿不到外部端口，必须看请求 Host。
+//
+// 健康检查一律不参与校准：容器编排、负载均衡、监控探针都拿容器地址来探活，
+// 一旦被采纳，PublicBase() 写出去的订阅链接就会指向内网，电视端直接拉不到。
 func (s *Server) observeHost(r *http.Request) {
 	if s.cfg.PublicBase != "" {
+		return
+	}
+	if r.URL != nil && r.URL.Path == "/health" {
 		return
 	}
 	raw := strings.TrimSpace(r.Header.Get("X-Forwarded-Host"))
@@ -581,6 +593,14 @@ func (s *Server) observeHost(r *http.Request) {
 	host := raw
 	if h, _, err := net.SplitHostPort(raw); err == nil {
 		host = h
+	}
+	// Docker 的 service 名、K8s 的 Pod 名可能带点（pod-7d9f.app.svc），
+	// 会绕过下面「不含点就忽略」的检查；这些名字解析出来是内网地址，
+	// 一旦被采纳，订阅链接就会全部指向集群内部。
+	for _, suffix := range internalHostSuffix {
+		if strings.HasSuffix(strings.ToLower(host), suffix) {
+			return
+		}
 	}
 	scheme := "http"
 	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {

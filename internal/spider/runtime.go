@@ -50,7 +50,6 @@ type Runtime struct {
 	image    string // 走 docker 时用的镜像
 	timeout  time.Duration
 	mu       sync.Mutex
-	initErr  error
 	initOnce bool
 }
 
@@ -86,15 +85,21 @@ func NewRuntime(cfg Config) *Runtime {
 }
 
 // Ensure 准备目录与 SDK 文件（幂等，首次调用时写盘）。
+//
+// 失败时不记住失败结果：以前 initOnce 在真正初始化之前就置了 true，一旦第一次
+// 初始化碰上磁盘满、目录权限不对、数据卷还没挂上之类的临时问题，后续所有调用
+// 都会直接返回同一个错误，只能重启进程才能恢复。现在失败后允许下次重试。
 func (r *Runtime) Ensure() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.initOnce {
-		return r.initErr
+		return nil
+	}
+	if err := r.ensureLocked(); err != nil {
+		return err
 	}
 	r.initOnce = true
-	r.initErr = r.ensureLocked()
-	return r.initErr
+	return nil
 }
 
 func (r *Runtime) ensureLocked() error {

@@ -45,3 +45,34 @@ func TestEnsureEmptyDir(t *testing.T) {
 		t.Fatal("目录为空时应报错")
 	}
 }
+
+// TestDockerImageFallback 配了 docker 就必须有镜像，否则容器执行形同虚设。
+//
+// config.SpiderImage 有默认值，但 Runtime 是库层，别人直接 NewRuntime 时
+// 很可能只给 DockerBin。原先 image 为空会直接掉进「本机没有解释器」分支，
+// 配了 docker 等于白配。
+func TestDockerImageFallback(t *testing.T) {
+	r := NewRuntime(Config{Dir: t.TempDir(), DockerBin: "/usr/bin/docker"})
+	if r.image != defaultDockerImage {
+		t.Fatalf("配了 docker 应自动带上镜像，实际 %q", r.image)
+	}
+	r2 := NewRuntime(Config{Dir: t.TempDir(), DockerBin: "/usr/bin/docker", Image: "my/node-py:1"})
+	if r2.image != "my/node-py:1" {
+		t.Fatalf("显式镜像不该被覆盖，实际 %q", r2.image)
+	}
+	r3 := NewRuntime(Config{Dir: t.TempDir()})
+	if r3.image != "" {
+		t.Fatalf("没配 docker 时不该有镜像，实际 %q", r3.image)
+	}
+}
+
+// TestInterpreterCache 解释器查找结果应被缓存，重复调用不再扫 PATH。
+func TestInterpreterCache(t *testing.T) {
+	r := NewRuntime(Config{Dir: t.TempDir(), NodeBin: "definitely-not-a-real-bin"})
+	if _, ok := r.interpreter(LangJS); ok {
+		t.Fatal("不存在的解释器不该报告可用")
+	}
+	if !r.binChecked["definitely-not-a-real-bin"] {
+		t.Fatal("查过了就应该记住，否则每次调用都要扫盘")
+	}
+}

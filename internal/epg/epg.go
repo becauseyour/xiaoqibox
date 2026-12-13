@@ -30,7 +30,14 @@ type Client struct {
 
 	mu    sync.Mutex
 	cache map[string]*cacheItem
-	locks map[string]*sync.Mutex
+	locks map[string]*lockEntry
+}
+
+// lockEntry 一个地址的互斥锁 + 引用计数。
+// 计数归零才能从表里摘掉，避免正在有人排队时把锁换掉。
+type lockEntry struct {
+	mu   sync.Mutex
+	refs int
 }
 
 type cacheItem struct {
@@ -44,7 +51,7 @@ func New() *Client {
 	return &Client{
 		hc:    &http.Client{Timeout: 25 * time.Second},
 		cache: map[string]*cacheItem{},
-		locks: map[string]*sync.Mutex{},
+		locks: map[string]*lockEntry{},
 	}
 }
 
@@ -59,9 +66,12 @@ func (c *Client) Get(ctx context.Context, rawURL string) ([]byte, error) {
 	}
 
 	// 同一个地址并发只抓一次
-	mu := c.keyLock(rawURL)
-	mu.Lock()
-	defer mu.Unlock()
+	e := c.keyLock(rawURL)
+	e.mu.Lock()
+	defer func() {
+		e.unlock()
+		c.release(rawURL, e)
+	}()
 	if b, ok := c.cached(rawURL); ok {
 		return b, nil
 	}
@@ -128,18 +138,43 @@ func friendly(err error) error {
 	return err
 }
 
-func (c *Client) keyLock(k string) *sync.Mutex {
+// keyLock 取某地址的互斥锁，并把引用计数 +1；用完必须调 unlock + release。
+//
+// 以前这里在 len(locks) > 64 时直接 c.locks = map[...]{}，正在被持有的锁
+// 连同排队中的调用方一起丢掉：同一 key 随后会拿到一把新锁，互斥当场失效，
+// 两个请求同时去打同一个节目单地址。现在改成引用计数，只有没人用（也没人
+// 在等）的锁才会被回收。
+func (c *Client) keyLock(k string) *lockEntry {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if m, ok := c.locks[k]; ok {
-		return m
+	if e, ok := c.locks[k]; ok {
+		e.refs++
+		return e
 	}
-	m := &sync.Mutex{}
-	if len(c.locks) > 64 {
-		c.locks = map[string]*sync.Mutex{}
+	// 超过上限时只回收引用计数归零的锁，绝不整体重置
+	if len(c.locks) >= 64 {
+		for key, e := range c.locks {
+			if e.refs == 0 {
+				delete(c.locks, key)
+			}
+		}
 	}
-	c.locks[k] = m
-	return m
+	e := &lockEntry{refs: 1}
+	c.locks[k] = e
+	return e
+}
+
+// unlock 只释放互斥量，引用计数不动，仍可继续被别的请求取得。
+func (e *lockEntry) unlock() { e.mu.Unlock() }
+
+// release 归还一次 keyLock 拿到的引用，计数归零时从表里摘掉。
+func (c *Client) release(k string, e *lockEntry) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e.refs--
+	if e.refs == 0 && c.locks[k] == e {
+		delete(c.locks, k)
+	}
 }
 
 func (c *Client) cached(k string) ([]byte, bool) {
@@ -183,6 +218,19 @@ func (c *Client) Merge(ctx context.Context, urls []string) ([]byte, int, error) 
 		return nil, 0, errors.New("没有配置节目单")
 	}
 	key := "merge|" + strings.Join(clean, "|")
+	if b, ok := c.cached(key); ok {
+		return b, len(clean), nil
+	}
+
+	// 合并本身也要互斥：单个地址的拉取有 keyLock 保护，但「合并」这一步没有。
+	// 家里几台电视同时开机、都来拉 /epg/all.xml 时，几个请求会各自把全部上游
+	// 节目单再走一遍（每个几十 MB），CPU 和出网带宽瞬间打满。
+	e := c.keyLock(key)
+	e.mu.Lock()
+	defer func() {
+		e.unlock()
+		c.release(key, e)
+	}()
 	if b, ok := c.cached(key); ok {
 		return b, len(clean), nil
 	}

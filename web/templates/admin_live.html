@@ -35,6 +35,7 @@
   <p class="muted small">
     支持 M3U 与 TXT（<code>分组,#genre#</code> 格式）。EPG 是 XMLTV 节目单地址，填了客户端就能显示「正在播什么」。
     更新间隔填 <b>0</b> 跟随全局（当前 {{.GlobalInterval}} 分钟），填数字则这个源单独按该间隔更新，到点才重新拉取。
+    内置源也可以点名称旁边的「改」直接换地址——改过之后就不会再跟随版本升级了。
   </p>
 </section>
 
@@ -45,7 +46,17 @@
   {{range .Sources}}
     {{$st := srcStat $.SrcStats .Name}}
     <tr>
-      <td><b>{{.Name}}</b></td>
+      <td class="nowrap">
+        <details class="inline-drop live-edit">
+          <summary><b>{{.Name}}</b> <span class="live-edit-tip">改</span></summary>
+          <form method="post" action="/admin/live/edit" class="drop-form wide">
+            <input type="hidden" name="id" value="{{.ID}}">
+            <div class="ef-row"><span>名称</span><input type="text" name="name" value="{{.Name}}" required></div>
+            <div class="ef-row"><span>地址</span><input type="url" name="url" value="{{.URL}}" required></div>
+            <button class="btn tiny primary" type="submit">保存</button>
+          </form>
+        </details>
+      </td>
       <td class="mono muted ellipsis" title="{{.URL}}">{{.URL}}</td>
       <td class="nowrap">{{if .Builtin}}<span class="tag gold">内置</span>{{else}}<span class="tag">自定义</span>{{end}}</td>
       <td class="nowrap small">
@@ -155,4 +166,23 @@
   });
 })();
 </script>
+<style>
+/* 直播源名称列的编辑弹层：名称在最左列，弹层要往右展开，否则会跑出屏幕左边 */
+.live-edit-tip {
+  font-size: 11px; padding: 0 4px; border-radius: 4px;
+  color: var(--accent, #6af); border: 1px solid var(--line);
+}
+.live-edit summary { cursor: pointer; }
+.live-edit summary:hover .live-edit-tip { background: rgba(106,170,255,.12); }
+.ef-row { display: flex; align-items: center; gap: 8px; width: 100%; }
+.ef-row > span { flex: 0 0 auto; width: 30px; font-size: 12px; color: var(--muted); }
+.ef-row > input { flex: 1 1 auto; min-width: 0 !important; }
+@media (min-width: 981px) {
+  .live-edit .drop-form { left: 0; right: auto; }
+}
+/* 窄屏下 admin_base 把弹层铺满整屏，直播源只改两个字段，用不着那么高 */
+@media (max-width: 980px) {
+  .live-edit .drop-form { bottom: auto; max-height: 70vh; }
+}
+</style>
 {{end}}

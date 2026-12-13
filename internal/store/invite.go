@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 )
 
@@ -130,3 +131,74 @@ func (s *Store) DeleteInvite(id int64) error {
 	_, err := s.db.Exec(`DELETE FROM invites WHERE id=?`, id)
 	return err
 }
+
+// RegisterWithInvite 在一个事务里完成「校验邀请码 → 扣减次数 → 建用户」。
+//
+// 以前 handleRegisterPost 是先调 ConsumeInvite 提交事务扣次数，再单独 INSERT
+// users。两步之间任何失败（密码哈希出错、用户名被并发抢注、磁盘满、库被锁）
+// 都会让邀请码白白消耗一次却没人注册成功，管理员只能手动改回 used_count。
+// 放到同一事务里之后，建用户失败会整体回滚，次数不会被扣。
+func (s *Store) RegisterWithInvite(username, hash, code string) (*User, error) {
+	code = strings.TrimSpace(code)
+	if code == "" {
+		return nil, fmt.Errorf("%w: 请输入邀请码", ErrInviteInvalid)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	var inv Invite
+	err = tx.QueryRow(
+		`SELECT id,max_uses,used_count,expires_at,status FROM invites WHERE code=?`, code).
+		Scan(&inv.ID, &inv.MaxUses, &inv.UsedCount, &inv.ExpiresAt, &inv.Status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("%w: 邀请码无效", ErrInviteInvalid)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if inv.Status != "active" {
+		return nil, fmt.Errorf("%w: 邀请码已停用", ErrInviteInvalid)
+	}
+	if inv.ExpiresAt > 0 && inv.ExpiresAt < now() {
+		return nil, fmt.Errorf("%w: 邀请码已过期", ErrInviteInvalid)
+	}
+	if inv.MaxUses > 0 && inv.UsedCount >= inv.MaxUses {
+		return nil, fmt.Errorf("%w: 邀请码使用次数已达上限", ErrInviteInvalid)
+	}
+
+	ts := now()
+	res, err := tx.Exec(
+		`INSERT INTO users(username,password_hash,role,status,invite_code,created_at)
+		 VALUES(?,?,?,?,?,?)`,
+		username, hash, RoleUser, StatusActive, code, ts)
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			return nil, fmt.Errorf("%w: %v", ErrUsernameTaken, err)
+		}
+		return nil, err
+	}
+	if _, err := tx.Exec(`UPDATE invites SET used_count=used_count+1 WHERE id=?`, inv.ID); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	id, _ := res.LastInsertId()
+	return &User{ID: id, Username: username, PasswordHash: hash, Role: RoleUser,
+		Status: StatusActive, InviteCode: code, CreatedAt: ts}, nil
+}
+
+// ErrInviteInvalid 邀请码相关的业务错误（无效/停用/过期/超限），可直接展示给用户。
+var ErrInviteInvalid = errors.New("邀请码不可用")
+
+// ErrUsernameTaken 用户名已被占用。
+var ErrUsernameTaken = errors.New("用户名已被占用")
+
+// IsInviteErr 判断是否邀请码类错误，调用方据此决定是否把原文展示给用户。
+func IsInviteErr(err error) bool { return errors.Is(err, ErrInviteInvalid) }
+
+// IsUsernameTaken 判断是否用户名重复。
+func IsUsernameTaken(err error) bool { return errors.Is(err, ErrUsernameTaken) }

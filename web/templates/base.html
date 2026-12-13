@@ -7,6 +7,24 @@
 <title>{{if .Title}}{{.Title}} · {{end}}{{.SiteName}}</title>
 <link rel="stylesheet" href="/static/app.css">
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<style>
+/* 窄屏适配：宽表格（订阅地址、方案列表）会顶破手机宽度，
+   让它在自己的框里横向滚动，页面本身不再横向溢出。 */
+@media (max-width: 980px) {
+  /* 721-980 之间顶栏还是单行，品牌+导航+搜索+头像刚好挤爆，允许换行 */
+  .topbar-inner { flex-wrap: wrap; gap: 10px; }
+  .tbl { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .tbl th { white-space: nowrap; }
+  /* 只让地址这类不该断行的单元格保持单行，其余文字允许换行，表格不至于过宽 */
+  .tbl td.nowrap, .tbl td .mono, .tbl td.mono { white-space: nowrap; }
+}
+
+@media (max-width: 760px) {
+  .main { padding: 16px 12px 44px; }
+  .sub-meta { flex-direction: column; align-items: stretch; }
+  .sub-meta > label { width: 100%; }
+}
+</style>
 </head>
 <body>
 {{if .User}}

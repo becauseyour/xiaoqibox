@@ -76,3 +76,67 @@ http://example.com/cctv1.m3u8
 		t.Fatalf("Classify 大类分组丢失: %q", chs[1].Group)
 	}
 }
+
+func TestBuildGroupsOrderFollowsSource(t *testing.T) {
+	// 启用原始分组名时，分组顺序应严格按源里首次出现的顺序。
+	chs := []Channel{
+		{Name: "b1", Group: "动漫新番", RawGroup: "动漫新番", Source: "自建源"},
+		{Name: "a1", Group: "游戏天地", RawGroup: "游戏天地", Source: "自建源"},
+		{Name: "b2", Group: "动漫新番", RawGroup: "动漫新番", Source: "自建源"},
+		{Name: "c1", Group: "影视轮播", RawGroup: "影视轮播", Source: "自建源"},
+	}
+	want := []string{"动漫新番", "游戏天地", "影视轮播"}
+	gs := BuildGroups(chs)
+	if len(gs) != len(want) {
+		t.Fatalf("分组数 = %d, want %d", len(gs), len(want))
+	}
+	for i, name := range want {
+		if gs[i].Name != name {
+			t.Fatalf("分组[%d] = %q, want %q（全部=%v）", i, gs[i].Name, name, groupNames(gs))
+		}
+	}
+	if len(gs[0].Channels) != 2 {
+		t.Fatalf("同分组频道数 = %d, want 2", len(gs[0].Channels))
+	}
+}
+
+func TestBuildGroupsRawModeIgnoresPresetOrder(t *testing.T) {
+	// 原始分组名里即使出现「央视」这种内置大类，也要按源顺序，不能被提到最前。
+	chs := []Channel{
+		{Name: "x", Group: "游戏天地", RawGroup: "游戏天地", Source: "自建源"},
+		{Name: "y", Group: "央视", RawGroup: "央视", Source: "自建源"},
+	}
+	gs := BuildGroups(chs)
+	if gs[0].Name != "游戏天地" || gs[1].Name != "央视" {
+		t.Fatalf("原始分组模式下未沿用源顺序: %v", groupNames(gs))
+	}
+}
+
+func TestBuildGroupsOrderStableWithoutRawGroup(t *testing.T) {
+	// 未启用原始分组名：内置大类按预设顺序，其余按首次出现顺序且不能随机漂移。
+	chs := []Channel{
+		{Name: "x", Group: "体育", Source: "内置源"},
+		{Name: "y", Group: "自建分类", Source: "自建源"},
+		{Name: "z", Group: "央视", Source: "内置源"},
+	}
+	want := []string{"央视", "体育", "自建分类"}
+	for i := 0; i < 30; i++ {
+		gs := BuildGroups(chs)
+		if len(gs) != len(want) {
+			t.Fatalf("分组数 = %d, want %d", len(gs), len(want))
+		}
+		for j, name := range want {
+			if gs[j].Name != name {
+				t.Fatalf("第 %d 次分组[%d] = %q, want %q（全部=%v）", i, j, gs[j].Name, name, groupNames(gs))
+			}
+		}
+	}
+}
+
+func groupNames(gs []Group) []string {
+	out := make([]string, 0, len(gs))
+	for _, g := range gs {
+		out = append(out, g.Name)
+	}
+	return out
+}

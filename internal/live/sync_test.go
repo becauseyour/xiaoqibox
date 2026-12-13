@@ -192,8 +192,8 @@ func TestSwitchedSources(t *testing.T) {
 		{ID: 4, Name: "丁", URL: "https://d/broken.m3u", URLChangedAt: 300},
 	}
 	fetchedAt := map[int64]int64{
-		1: 50,  // 拉取早于改地址 -> 缓存是旧地址的
-		2: 200, //
+		1: 50, // 拉取早于改地址 -> 缓存是旧地址的
+		2: 200,
 		3: 200, // 拉取晚于改地址 -> 已经是最新数据
 		4: 50,
 	}
@@ -475,5 +475,51 @@ func TestApplyProbeResultsPerSourceThreshold(t *testing.T) {
 	m2.applyProbeResults(only, lat)
 	if got := strings.Count(m2.Playlist(), "http://s/"); got != 20 {
 		t.Fatalf("可播率过低的单源应整源保留，实际只剩 %d 条", got)
+	}
+}
+
+// TestReconcileRenameKeepsData 改名之后立刻 Reconcile，不能把该源的数据整段抹掉。
+//
+// Reconcile 是纯内存裁剪，不联网。按名字重建时，库里已经是新名字、bySource 里
+// 还是旧名字，两边对不上就等于「这个源没数据」。管理端改名后紧跟着的
+// SyncOrRetry 若失败或被骤减保护降级，用户订阅里这个源就一直是空的。
+func TestReconcileRenameKeepsData(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.AddLiveSource("甲源", "http://x/a.m3u", "", true, 0); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	m := NewManager(st, dir, time.Hour, false, 2)
+	pub := []Channel{
+		{Name: "CCTV1", URL: "http://a/1.ts", Source: "甲源"},
+		{Name: "CCTV2", URL: "http://a/2.ts", Source: "甲源"},
+	}
+	m.publishWith(pub, map[string][]Channel{"甲源": pub})
+
+	list, _ := st.ListLiveSources(true)
+	oldName := list[0].Name
+	if err := st.UpdateLiveSource(list[0].ID, "甲源改名", "http://x/a.m3u"); err != nil {
+		t.Fatal(err)
+	}
+	// 与 handleAdminLiveEdit 的调用顺序一致
+	m.RenameSource(oldName, "甲源改名")
+	m.Reconcile()
+
+	inMem := m.Playlist()
+	if !strings.Contains(inMem, "http://a/1.ts") {
+		t.Fatalf("改名后内存里的源数据被抹掉:\n%s", inMem)
+	}
+	// 重启读缓存也不能空
+	m2 := NewManager(st, dir, time.Hour, false, 2)
+	chans, bySrc := m2.loadCache()
+	if len(chans) == 0 {
+		t.Fatalf("改名后缓存被写空")
+	}
+	if len(bySrc["甲源改名"]) == 0 {
+		t.Fatalf("缓存里没有新名字的源: %v", bySrc)
 	}
 }

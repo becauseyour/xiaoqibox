@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -42,7 +43,7 @@ type Manager struct {
 	mu        sync.RWMutex
 	channels  []Channel
 	bySource  map[string][]Channel // 按直播源分组（订阅方案按源输出用）
-	fetchedAt map[string]int64     // 每个源上次成功拉取的 Unix 秒
+	fetchedAt map[int64]int64      // 每个源（主键）上次成功拉取的 Unix 秒
 	groups    []Group
 	stats     Stats
 	playlist  string
@@ -53,11 +54,18 @@ type Manager struct {
 	gen uint64
 }
 
+// 注意 FetchedAt 的键是源主键。老版本缓存里是源名，JSON 里是字符串键，
+// 解码到 map[int64]int64 会失败，详见 loadCache 里的兼容分支。
 type cacheFile struct {
 	SavedAt   time.Time            `json:"saved_at"`
 	Channels  []Channel            `json:"channels"`
 	BySource  map[string][]Channel `json:"by_source,omitempty"`
-	FetchedAt map[string]int64     `json:"fetched_at,omitempty"`
+	FetchedAt map[int64]int64      `json:"fetched_at,omitempty"`
+}
+
+// legacyCacheFile 老版本缓存：fetched_at 以源名（字符串）为键。
+type legacyCacheFile struct {
+	FetchedAt map[string]int64 `json:"fetched_at"`
 }
 
 // NewManager 创建管理器。
@@ -74,7 +82,7 @@ func NewManager(st *store.Store, dataDir string, interval time.Duration, speedte
 		interval:  interval,
 		speedtest: speedtest,
 		keep:      keep,
-		fetchedAt: map[string]int64{},
+		fetchedAt: map[int64]int64{},
 		stats:     Stats{SpeedTest: speedtest, KeepPerCh: keep},
 	}
 }
@@ -89,24 +97,77 @@ func (m *Manager) playlistPath() string { return filepath.Join(m.dataDir, "xiaoq
 func (m *Manager) loadCache() ([]Channel, map[string][]Channel) {
 	b, err := os.ReadFile(m.cachePath())
 	if err != nil {
+		m.ensureFetchMap()
 		return nil, nil
 	}
 	var cf cacheFile
 	if err := json.Unmarshal(b, &cf); err != nil {
-		return nil, nil
+		// 几乎只会发生在「老版本缓存」上：它的 fetched_at 是 {"源名": 时间}，
+		// 键不是数字，解到 map[int64]int64 直接报错。以前这里一律返回 nil，
+		// 后果是升级后第一轮同步把所有源当成「从没拉过」整批重拉，缓存被覆盖。
+		//
+		// 注意 encoding/json 报错时可能已经把 channels / by_source 填好了，
+		// 所以这里先把 fetched_at 剥掉再解一次，别让一个时间字段毁掉整份缓存。
+		var rest map[string]json.RawMessage
+		if err := json.Unmarshal(b, &rest); err != nil {
+			return nil, nil
+		}
+		delete(rest, "fetched_at")
+		stripped, err := json.Marshal(rest)
+		if err != nil {
+			return nil, nil
+		}
+		var cf2 cacheFile
+		if err := json.Unmarshal(stripped, &cf2); err != nil {
+			return nil, nil
+		}
+		cf = cf2
+		var lc legacyCacheFile
+		if err := json.Unmarshal(b, &lc); err == nil {
+			cf.FetchedAt = m.remapFetchByName(lc.FetchedAt)
+		}
 	}
 	// 老缓存没有 by_source，按需重建
 	if len(cf.BySource) == 0 && len(cf.Channels) > 0 {
 		cf.BySource = groupBySource(cf.Channels)
 	}
 	if cf.FetchedAt == nil {
-		cf.FetchedAt = map[string]int64{}
+		cf.FetchedAt = map[int64]int64{}
 	}
 	m.mu.Lock()
 	m.bySource = cf.BySource
 	m.fetchedAt = cf.FetchedAt
 	m.mu.Unlock()
 	return cf.Channels, cf.BySource
+}
+
+// remapFetchByName 把老缓存里「源名 -> 拉取时间」换成「源主键 -> 拉取时间」。
+// 名字对不上（源已删除或改名）的记录直接丢掉，避免带着无用数据继续增长。
+func (m *Manager) remapFetchByName(byName map[string]int64) map[int64]int64 {
+	out := make(map[int64]int64, len(byName))
+	if len(byName) == 0 || m.st == nil {
+		return out
+	}
+	list, err := m.st.ListLiveSources(false)
+	if err != nil {
+		return out
+	}
+	for _, s := range list {
+		if t, ok := byName[s.Name]; ok && t > 0 {
+			out[s.ID] = t
+		}
+	}
+	return out
+}
+
+// ensureFetchMap 保证 fetchedAt 可写。没有缓存文件（全新安装、缓存被删）时
+// 它会是 nil，往 nil map 里写会直接 panic。
+func (m *Manager) ensureFetchMap() {
+	m.mu.Lock()
+	if m.fetchedAt == nil {
+		m.fetchedAt = map[int64]int64{}
+	}
+	m.mu.Unlock()
 }
 
 // saveCache 落盘。bySource 是「按源」的频道表（订阅方案按源输出用），
@@ -117,7 +178,7 @@ func (m *Manager) saveCache(chs []Channel, bySource map[string][]Channel) {
 		return
 	}
 	m.mu.RLock()
-	fetched := make(map[string]int64, len(m.fetchedAt))
+	fetched := make(map[int64]int64, len(m.fetchedAt))
 	for k, v := range m.fetchedAt {
 		fetched[k] = v
 	}
@@ -148,6 +209,7 @@ func (m *Manager) saveCache(chs []Channel, bySource map[string][]Channel) {
 
 // srcInfo 一个启用源及其有效更新间隔。
 type srcInfo struct {
+	ID       int64 // 源的主键，用来记「上次拉取时间」，改名也跟着走
 	Name     string
 	URL      string
 	Interval time.Duration // 有效间隔：源单独设置优先，否则全局
@@ -171,10 +233,14 @@ func (m *Manager) sourceInfos() []srcInfo {
 		if iv <= 0 {
 			iv = 24 * time.Hour
 		}
-		out = append(out, srcInfo{Name: s.Name, URL: s.URL, Interval: iv, URLChangedAt: s.URLChangedAt})
+		out = append(out, srcInfo{ID: s.ID, Name: s.Name, URL: s.URL, Interval: iv, URLChangedAt: s.URLChangedAt})
 	}
 	return out
 }
+
+// 注意：拉取状态（fetchedAt）以源主键为键，不以名称为键——
+// 管理端可以给源改名，按名称记录时改完名字就查不到上次拉取时间，
+// 会被立刻判成新源重拉一遍，旧名称下的记录也永远清不掉。
 
 // isDue 判断某个源是否到更新点。force=true 时一律到期（手动全量同步）。
 // 缓存里没有该源数据时也强制到期：覆盖新增源、停用后重新启用、
@@ -184,7 +250,7 @@ func (m *Manager) isDue(info srcInfo, now int64, force bool) bool {
 		return true
 	}
 	m.mu.RLock()
-	last := m.fetchedAt[info.Name]
+	last := m.fetchedAt[info.ID]
 	hasData := len(m.bySource[info.Name]) > 0
 	m.mu.RUnlock()
 	// 地址刚改过、还没成功拉过新地址：立即到期。
@@ -314,7 +380,7 @@ func (m *Manager) sync(ctx context.Context, force bool) (bool, error) {
 	for k, v := range m.bySource {
 		cachedBySource[k] = append([]Channel(nil), v...)
 	}
-	fetchedAt := make(map[string]int64, len(m.fetchedAt))
+	fetchedAt := make(map[int64]int64, len(m.fetchedAt))
 	for k, v := range m.fetchedAt {
 		fetchedAt[k] = v
 	}
@@ -325,14 +391,16 @@ func (m *Manager) sync(ctx context.Context, force bool) (bool, error) {
 	// 旧数据踢出比较；只用「地址修改时间晚于上次成功拉取时间」判定，重启后
 	// 依然有效，老库（url_changed_at=0）也不会被误伤。
 	switched := switchedSources(infos, fetchedAt, results)
-	for _, name := range switched {
-		delete(cachedBySource, name)
+	var switchedNames []string
+	for _, s := range switched {
+		delete(cachedBySource, s.Name)
 		m.mu.Lock()
-		delete(m.fetchedAt, name)
+		delete(m.fetchedAt, s.ID)
 		m.mu.Unlock()
+		switchedNames = append(switchedNames, s.Name)
 	}
-	if len(switched) > 0 {
-		m.logf("源地址有变更，旧缓存作废：%s", strings.Join(switched, "、"))
+	if len(switchedNames) > 0 {
+		m.logf("源地址有变更，旧缓存作废：%s", strings.Join(switchedNames, "、"))
 	}
 
 	mode := "在线更新"
@@ -367,8 +435,12 @@ func (m *Manager) sync(ctx context.Context, force bool) (bool, error) {
 	}
 	// 清掉已删除 / 已停用 / 改过名的源留下的残留，否则反复改名会让缓存越滚越大
 	enabled := make(map[string]bool, len(infos))
+	alive := make(map[int64]bool, len(infos))
+	nameToID := make(map[string]int64, len(infos))
 	for _, s := range infos {
 		enabled[s.Name] = true
+		alive[s.ID] = true
+		nameToID[s.Name] = s.ID
 	}
 	for name := range bySource {
 		if !enabled[name] {
@@ -384,11 +456,13 @@ func (m *Manager) sync(ctx context.Context, force bool) (bool, error) {
 	// 只给真正采纳了新数据的源记时间：降级的源下个周期会再试
 	m.mu.Lock()
 	for _, name := range accepted {
-		m.fetchedAt[name] = now
+		if id, ok := nameToID[name]; ok {
+			m.fetchedAt[id] = now
+		}
 	}
-	for name := range m.fetchedAt {
-		if !enabled[name] {
-			delete(m.fetchedAt, name)
+	for id := range m.fetchedAt {
+		if !alive[id] {
+			delete(m.fetchedAt, id)
 		}
 	}
 	m.mu.Unlock()
@@ -421,15 +495,15 @@ func (m *Manager) sync(ctx context.Context, force bool) (bool, error) {
 // 异常，整批退回旧缓存——表现为「改了地址却没生效」。时间存在库里，重启后
 // 依然有效；老库该字段为 0，永远不满足条件，不会误伤既有缓存。
 // 拉取失败时不动旧数据，宁可先留着也不要把一个源清空。
-func switchedSources(infos []srcInfo, fetchedAt map[string]int64, results []SourceResult) []string {
-	var out []string
+func switchedSources(infos []srcInfo, fetchedAt map[int64]int64, results []SourceResult) []srcInfo {
+	var out []srcInfo
 	for _, s := range infos {
-		if s.URLChangedAt <= 0 || s.URLChangedAt <= fetchedAt[s.Name] {
+		if s.URLChangedAt <= 0 || s.URLChangedAt <= fetchedAt[s.ID] {
 			continue
 		}
 		for _, r := range results {
 			if r.Name == s.Name && r.Err == nil {
-				out = append(out, s.Name)
+				out = append(out, s)
 				break
 			}
 		}
@@ -597,7 +671,7 @@ func (m *Manager) SourceStats() []SourceStat {
 	m.mu.RLock()
 	bySrc := m.bySource
 	res := append([]SourceResult(nil), m.stats.SourceRes...)
-	fetched := make(map[string]int64, len(m.fetchedAt))
+	fetched := make(map[int64]int64, len(m.fetchedAt))
 	for k, v := range m.fetchedAt {
 		fetched[k] = v
 	}
@@ -605,7 +679,7 @@ func (m *Manager) SourceStats() []SourceStat {
 
 	out := make([]SourceStat, 0, len(list))
 	for _, src := range list {
-		st := SourceStat{Name: src.Name, OK: true, LastFetch: fetched[src.Name]}
+		st := SourceStat{Name: src.Name, OK: true, LastFetch: fetched[src.ID]}
 		if chs, ok := bySrc[src.Name]; ok {
 			st.Lines = len(chs)
 			seen := map[string]bool{}
@@ -646,17 +720,44 @@ func (m *Manager) SourceNames() []string {
 }
 
 // PlaylistOf 输出指定源的 M3U；names 为空时返回全量。
-// 若指定源一个频道都没匹配到（刚启动还没同步、或源已改名），退回全量，
-// 避免客户端拿到空列表。
+//
+// 指定源一个频道都没匹配到（刚启动还没同步、或源已改名）时退回全量，
+// 避免客户端拿到空列表。但「源已停用 / 已删除」不能退回全量：
+// 那时客户端拿到的是别的源的频道，用户会以为停用没生效。
+// 这种源直接给空列表。
 func (m *Manager) PlaylistOf(names []string) string {
 	if len(names) == 0 {
 		return m.Playlist()
 	}
 	groups := m.GroupsOf(names)
 	if len(groups) == 0 {
+		if m.allGone(names) {
+			return "#EXTM3U\n"
+		}
 		return m.Playlist()
 	}
 	return BuildM3U(groups)
+}
+
+// allGone 判断给定的源是否都已不在启用列表里。
+func (m *Manager) allGone(names []string) bool {
+	if m.st == nil {
+		return false
+	}
+	list, err := m.st.ListLiveSources(true)
+	if err != nil || len(list) == 0 {
+		return false
+	}
+	alive := make(map[string]bool, len(list))
+	for _, s := range list {
+		alive[s.Name] = true
+	}
+	for _, n := range names {
+		if alive[n] {
+			return false
+		}
+	}
+	return true
 }
 
 // GroupsOf 取指定源的分组快照；names 为空时返回全量。
@@ -776,8 +877,8 @@ func (m *Manager) Speedtest(ctx context.Context) {
 		return
 	}
 
-	// 安全阈值：如果通过率低于 15%，多半是服务器出口被限速/被墙，
-	// 此时不剔除，避免把整份列表清空。
+	// 安全阈值：整体可播率低于 15%，多半是本机出口被限速 / 被墙，
+	// 此时不剔除，避免把整份列表清空。逐源那道判定在 applyProbeResults 里。
 	if len(urls) > 0 && len(latency)*100/len(urls) < 15 {
 		m.logf("可播率过低（%d/%d），判定为网络异常，跳过精简，保留全部线路",
 			len(latency), len(urls))
@@ -790,22 +891,54 @@ func (m *Manager) Speedtest(ctx context.Context) {
 	m.applyProbeResults(channels, latency)
 }
 
+// playableRatio 返回某个源的线路在测速结果里的可播百分比。
+// 列表为空时返回 100（没什么可测的，不要当成「全挂」去触发保护）。
+func playableRatio(list []Channel, latency map[string]int) int {
+	if len(list) == 0 {
+		return 100
+	}
+	// 同一个地址可能在一个源里出现多次，按线路条数统计，和精简时的口径一致
+	n := 0
+	for _, c := range list {
+		if _, ok := latency[c.URL]; ok {
+			n++
+		}
+	}
+	return n * 100 / len(list)
+}
+
+// 单个源的可播率低于这个比例时，当作「这个源本机连不上」而不是「它的线路都坏了」，
+// 整源保留原列表，不参与精简。
+const sourcePlayableFloor = 15
+
 // applyProbeResults 按测速结果精简并发布。
 func (m *Manager) applyProbeResults(channels []Channel, latency map[string]int) {
 	trimmed := KeepFastest(channels, latency, m.keep)
 	// 同时按源各自精简一份：订阅方案里只选某个源时，用的是这份，
 	// 不会被别的源的线路挤掉。
-	//
-	// 整轮一条都没测通（并发被占满、临时断网、出口被限速）时，不拿空结果去
-	// 覆盖这份数据：否则每个源都会变成空列表，而「数量骤减」保护看不见它，
-	// 下一轮同步会把所有源当成从没拉过而全部重拉。这种情况保留精简前的列表。
 	bySrc := map[string][]Channel{}
+	var keptWhole []string
 	for name, list := range groupBySource(channels) {
+		// 按源判断可播率。全部测通时整体不会低于 15%，但只看整体会出两个问题：
+		//   - 一个源可达、另一个源整段被墙：整体仍有 50%，被墙那个源的线路
+		//     全被当成「不可播」，订阅它的人拿到的全是兜底线路；
+		//   - 只有单个源且它整体不可达：整体可播率就是它的可播率，
+		//     这道判定正好和上面那道理应做的事撞在一起。
+		// 逐源判定后，命中阈值的源原样保留，其余源照常精简。
+		if playableRatio(list, latency) < sourcePlayableFloor {
+			bySrc[name] = list
+			keptWhole = append(keptWhole, name)
+			continue
+		}
 		if len(latency) > 0 {
 			bySrc[name] = KeepFastest(list, latency, m.keep)
 		} else {
 			bySrc[name] = list
 		}
+	}
+	if len(keptWhole) > 0 {
+		sort.Strings(keptWhole)
+		m.logf("以下源可播率过低，判定为本机网络问题，整源保留：%s", strings.Join(keptWhole, "、"))
 	}
 	// 按源分组必须和主列表一起交给发布：publish 内部会按 channels 重新分组，
 	// 只提前写 m.bySource 会被它覆盖掉，单源订阅就变成「全局精简剩下的线路」，
@@ -822,6 +955,72 @@ func (m *Manager) applyProbeResults(channels []Channel, latency map[string]int) 
 	m.mu.Unlock()
 	m.logf("精简完成：%d -> %d 条线路，%d 个频道，每频道保留最快 %d 条",
 		len(channels), lines, uniq, m.keep)
+}
+
+// Reconcile 按当前启用的源裁剪已发布的数据（停用 / 删除 / 改名之后调用）。
+//
+// 不同步、不联网：只做内存与缓存的裁剪。停用或删掉的源如果继续留在
+// bySource 里，/live/{id}.m3u 还能把它的频道发出去（用户在管理端点「停用」，
+// 客户端却照样能看），源名对应的残留也会一直占着缓存。
+func (m *Manager) Reconcile() {
+	infos := m.sourceInfos()
+	if len(infos) == 0 {
+		return
+	}
+	// 先看有没有变化，没变化就不要平白重写一遍播放列表
+	enabled := make(map[string]bool, len(infos))
+	for _, s := range infos {
+		enabled[s.Name] = true
+	}
+	m.mu.RLock()
+	stale := make(map[string]bool)
+	for name := range m.bySource {
+		if !enabled[name] {
+			stale[name] = true
+		}
+	}
+	m.mu.RUnlock()
+	if len(stale) == 0 {
+		return
+	}
+
+	bySource := make(map[string][]Channel, len(infos))
+	m.mu.RLock()
+	for _, s := range infos {
+		if list, ok := m.bySource[s.Name]; ok {
+			bySource[s.Name] = list
+		}
+	}
+	m.mu.RUnlock()
+
+	channels := make([]Channel, 0, 2048)
+	for _, s := range infos {
+		channels = append(channels, bySource[s.Name]...)
+	}
+
+	alive := make(map[int64]bool, len(infos))
+	for _, s := range infos {
+		alive[s.ID] = true
+	}
+	m.mu.Lock()
+	for id := range m.fetchedAt {
+		if !alive[id] {
+			delete(m.fetchedAt, id)
+		}
+	}
+	m.mu.Unlock()
+
+	m.publishWith(channels, bySource)
+	m.saveCache(channels, bySource)
+
+	lines, uniq := CountChannels(channels)
+	m.mu.Lock()
+	m.stats.Channels = lines
+	m.stats.Unique = uniq
+	m.stats.Groups = len(m.groups)
+	m.mu.Unlock()
+	m.logf("已按当前启用的源裁剪数据：%d 条线路 / %d 个频道（移除 %d 个已停用或已删除的源）",
+		lines, uniq, len(stale))
 }
 
 // Run 启动同步循环：先立即同步一次，随后每分钟检查各源是否到更新点。

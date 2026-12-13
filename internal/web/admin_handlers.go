@@ -39,17 +39,19 @@ func (s *Server) handleAdminDashboard(c *Ctx) {
 		}
 	}
 
+	schemaVer, _ := s.st.SchemaVersion()
 	data := map[string]any{
-		"UserCount":    len(users),
-		"ActiveCount":  active,
-		"BannedCount":  banned,
-		"AdminCount":   admins,
-		"InviteCount":  len(invites),
-		"UsableInvite": usableInvites,
-		"SiteCount":    len(sites),
-		"Stats":        stats,
-		"Logs":         logs,
-		"Base":         s.PublicBase(),
+		"UserCount":     len(users),
+		"ActiveCount":   active,
+		"BannedCount":   banned,
+		"AdminCount":    admins,
+		"InviteCount":   len(invites),
+		"UsableInvite":  usableInvites,
+		"SiteCount":     len(sites),
+		"Stats":         stats,
+		"Logs":          logs,
+		"Base":          s.PublicBase(),
+		"SchemaVersion": schemaVer,
 	}
 	s.render(c, "admin_dashboard", data)
 }

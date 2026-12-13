@@ -4,7 +4,6 @@
 `latest` 跟随 `main` 分支，`x.y.z` 对应 Git tag `vx.y.z`。
 
 ## 未发布
-
 ### 安全
 - Cookie 增加 `Secure` 标志，按 `r.TLS` 与 `X-Forwarded-Proto` 动态判断，
   纯 HTTP 部署不会因升级而登录失效。
@@ -23,6 +22,12 @@
 - 每日数据维护：清理过期登录日志 / 观看记录 / 邀请码，`VACUUM` 回收空间，
   `VACUUM INTO` 在线备份并保留最近 7 份。
 - 启动时校验配置，非法值修正为默认并告警，不再静默沿用。
+- 数据库迁移版本化：`schema_migrations` 表 + 按版本号顺序执行的迁移步骤。
+  已完成的跳过，中途失败停在该版本并提示，重启从断点继续。管理后台总览
+  显示当前版本。
+- `/health` 改为真实探测：`PingContext` + `SELECT 1`，2 秒超时，数据库
+  不可用返回 503 `{"status":"degraded"}`。
+- compose 补 `healthcheck` 与日志轮转（`10m × 3`）。
 
 ### 变更
 - Go 版本要求提升到 1.26，CI 与镜像使用 1.27。

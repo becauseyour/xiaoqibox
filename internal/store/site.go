@@ -84,27 +84,6 @@ func (s *Store) ListSites(enabledOnly bool) ([]Site, error) {
 	return out, rows.Err()
 }
 
-// migrateSites 为旧库补上爬虫相关字段。
-func (s *Store) migrateSites() error {
-	return s.addColumns("sites", []struct{ name, def string }{
-		{"kind", "TEXT NOT NULL DEFAULT 'collect'"},
-		{"parse_api", "TEXT NOT NULL DEFAULT ''"},
-		{"parse_type", "INTEGER NOT NULL DEFAULT 0"},
-		{"parse_ext", "TEXT NOT NULL DEFAULT ''"},
-		{"parse_sign", "TEXT NOT NULL DEFAULT 'none'"},
-		{"parse_key", "TEXT NOT NULL DEFAULT ''"},
-		{"ext", "TEXT NOT NULL DEFAULT ''"},
-		{"script", "TEXT NOT NULL DEFAULT ''"},
-		{"lang", "TEXT NOT NULL DEFAULT 'js'"},
-		{"source", "TEXT NOT NULL DEFAULT ''"},
-		{"source_url", "TEXT NOT NULL DEFAULT ''"},
-		{"source_path", "TEXT NOT NULL DEFAULT ''"},
-		{"source_ref", "TEXT NOT NULL DEFAULT ''"},
-		{"script_sha", "TEXT NOT NULL DEFAULT ''"},
-		{"updated_at", "INTEGER NOT NULL DEFAULT 0"},
-	})
-}
-
 // SiteByName 按名称查。
 
 func (s *Store) SiteByName(name string) (*Site, error) {

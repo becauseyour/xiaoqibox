@@ -17,6 +17,7 @@
     <tr><th>分组数</th><td>{{.Stats.Groups}}</td><th>成功源</th><td>{{.Stats.Succeeded}}</td></tr>
     <tr><th>上次同步</th><td>{{if .Stats.LastSync}}{{fmtTime .Stats.LastSync.Unix}}{{else}}-{{end}}</td>
         <th>模式</th><td>{{defaultStr .Stats.LastMode "-"}}</td></tr>
+    <tr><th>数据库版本</th><td colspan="3">v{{.SchemaVersion}}</td></tr>
   </table>
   {{if .Stats.SourceRes}}
   <table class="tbl mt">

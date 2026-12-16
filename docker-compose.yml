@@ -3,6 +3,8 @@ services:
     image: ghcr.io/becauseyour/xiaoqibox:latest
     container_name: xiaoqibox
     restart: unless-stopped
+    # 让 Docker 注入轻量 init，回收容器内僵尸进程（与镜像内 tini 双保险）
+    init: true
     ports:
       - "7812:7812"
     volumes:
@@ -14,10 +16,10 @@ services:
     # 并且方便你按需调参。endpoint 会真的查一次数据库，不是只回 ok。
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:7812/health"]
-      interval: 30s
+      interval: 60s
       timeout: 5s
       retries: 3
-      start_period: 30s
+      start_period: 40s
 
     # 日志轮转：默认 json-file 驱动不设上限，跑久了能把宿主机磁盘写满。
     # 访问日志每条请求一行，量大时尤其危险。

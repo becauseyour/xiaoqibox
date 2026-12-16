@@ -47,23 +47,39 @@ Go 单二进制，SQLite 存储，无外部依赖，镜像约 25MB。家用流�
 
 ## 部署
 
+**推荐用 compose**（仓库里的 `docker-compose.yml` 已打开 `init: true`，会回收健康检查 / 爬虫产生的僵尸进程；镜像内也自带 tini 双保险）。
+
 ```bash
-docker pull ghcr.io/becauseyour/xiaoqibox:latest && \
+# 拉最新镜像并后台启动（在含 docker-compose.yml 的目录执行）
+docker compose pull
+docker compose up -d
+```
+
+没有 compose 文件时，可直接：
+
+```bash
+docker pull ghcr.io/becauseyour/xiaoqibox:latest
 docker rm -f xiaoqibox 2>/dev/null || true
 
 docker run -d \
   --name xiaoqibox \
   --restart unless-stopped \
+  --init \
   -p 7812:7812 \
   -v /www/wwwroot/docker/xiaoqibox/data:/app/data \
   -e TZ=Asia/Shanghai \
   ghcr.io/becauseyour/xiaoqibox:latest
 ```
 
-或 compose：
+> **务必带 `--init`（或 compose 里的 `init: true`）**。健康检查会周期性起 `curl`，爬虫超时也会杀子进程；没有 init 回收时，僵尸进程会越积越多，把宿主机负载打高。当前官方镜像 ENTRYPOINT 已用 tini，再加一层 init 做双保险。
+
+**已在跑旧容器要升级**（清僵尸 + 换新镜像）：
 
 ```bash
-docker compose up -d
+docker pull ghcr.io/becauseyour/xiaoqibox:latest
+docker compose up -d --force-recreate
+# 若当初是 docker run 起的：
+# docker rm -f xiaoqibox && 再执行上面的 docker run（务必保留 --init）
 ```
 
 打开 `http://你的IP:7812`。
@@ -302,106 +318,41 @@ http://你的IP:7812/sub/tv.m3u?token=xxxx    ← 纯播放器用这个
 | --- | --- | --- |
 | ✔ 地址可用 | 服务端访问自己成功 | 正常，客户端填这个地址即可 |
 | ✘ 连接超时 | 端口没放行或 IP 不对 | 检查防火墙 / 安全组，或设 `XQ_PUBLIC_BASE` |
-| ✘ 连接被拒绝 | 服务没监听在这个地址 | 同上 |
-| ✘ 域名解析失败 | `XQ_PUBLIC_BASE` 写错 | 改正地址 |
+| ✘ 连接被拒绝 | 端口映射/反代未就绪 | 确认外部端口真正打到容器 |
 
-同时会给一句对比提示，比如「你当前用 A 访问，但订阅地址生成的是 B」——一眼就能看出该填哪个。
+---
 
-### 各客户端怎么填
-
-| 客户端 | 操作 |
-|---|---|
-| **TVBox / 影视仓** | 设置 → 配置地址 → 粘贴 `config.json` 那条 → 确定 → 重启 App |
-| **OK影视** | 设置 → 点播 / 直播 → 「接口」填 `config.json`，「直播源」填 `playlist.m3u` |
-| **猫影视（CatVod）** | 设置 → 配置地址 → 粘贴 `config.json` 那条 |
-| **TiviMate / 电视家** | 添加播放列表 → 填 `playlist.m3u` 那条 |
-
-**爬虫源也能订**：后台建好的 JS/Python 爬虫，在客户端里表现为普通的苹果CMS 站点（`type: 1`）。客户端不需要装 Node 或 Python，解析由服务端做——连分享页地址也会在服务端换成 m3u8 直链后再返回，所以详情里每一集都是能直接播的地址。
-
-### 直播源怎么加
-
-后台 → **直播源** 可增删自定义源。填 M3U 地址即可；支持按源单独设置更新间隔。
-
-## 环境变量
+## 环境变量（常用）
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
 | `SERVER_PORT` | `7812` | 监听端口 |
-| `XQ_DATA_DIR` | `/app/data` | 数据目录（数据库、直播缓存、会话密钥） |
-| `XQ_ADMIN_USER` | `admin` | 初始管理员用户名 |
-| `XQ_ADMIN_PASSWORD` | `admin` | 初始管理员密码；留空即默认 admin，登录后页面提醒修改 |
-| `XQ_SITE_NAME` | `小七影视` | 站点名称（后台也可改） |
-| `XQ_PUBLIC_BASE` | 自动探测 + 访问 Host 校准 | 对外基址，如 `http://1.2.3.4:7812`。多出口 / 反代时手动指定（优先级最高） |
-| `XQ_PUBLIC_PORT` | 同 `SERVER_PORT` | 外部端口（NAT 映射成别的端口时用；一般无需设，访问一次页面会自动校准） |
-| `XQ_LIVE_INTERVAL_HOURS` | `24` | 直播全局默认更新间隔（小时）；单个源可在后台覆盖为分钟级 |
-| `XQ_SPEEDTEST` | `1` | 设 `0` 关闭线路测速，保留全部线路 |
-| `XQ_SPEEDTEST_KEEP` | `2` | 每个频道保留几条最快线路（1~11） |
-| `XQ_SESSION_SECRET` | 自动生成并持久化 | 会话签名密钥 |
-| `XQ_DEBUG` | `0` | 调试模式（等价于把日志级别设为 debug） |
-| `XQ_LOG_LEVEL` | `info` | 日志级别：`debug` / `info` / `warn` / `error` |
-| `XQ_RATE_LIMIT` | `60` | 单个 IP 每分钟允许打到上游的请求数；`0` 关闭限流 |
-| `XQ_TRUST_PROXY` | `0` | 是否信任 `X-Forwarded-For` / `X-Real-IP`。**只有前面挂了自己的反向代理才开**，否则任何人都能伪造 IP 绕过限流和登录锁定 |
-| `XQ_METRICS_PUBLIC` | `0` | 设 `1` 让 `/metrics` 对公网开放 |
-| `XQ_METRICS_TOKEN` | 空 | 非空时可用 `Authorization: Bearer <token>` 访问 `/metrics` |
-| `XQ_IPGEO_URL` | `ip-api.com` | 登录 IP 归属地查询接口，模板里用 `{ip}` 占位，如 `https://ip-api.com/json/{ip}?lang=zh-CN`；留空走默认，内网 IP 不查网 |
+| `XQ_DATA_DIR` | `/app/data` | 数据目录 |
+| `XQ_ADMIN_USER` / `XQ_ADMIN_PASSWORD` | `admin` / `admin` | 仅首次创建管理员时生效 |
+| `XQ_PUBLIC_BASE` | 自动探测 | 对外完整根地址，如 `http://1.2.3.4:7812` |
+| `XQ_PUBLIC_PORT` | 同监听端口 | 仅端口被映射时用 |
+| `XQ_LIVE_INTERVAL_HOURS` | `24` | 直播源全局更新间隔（小时） |
+| `XQ_SPEEDTEST` | 开启 | 设 `0` 关闭线路测速 |
+| `XQ_SITE_NAME` | 小七影视 | 站点显示名 |
+| `TZ` | `Asia/Shanghai` | 时区 |
+
+更多项见 `docker-compose.yml` 注释。
 
 ---
 
-## 用户端为什么快
+## 备份与升级
 
-- **多站并发**：首页 / 搜索 / 分类同时向所有启用站点发请求，不再逐个排队。
-- **软超时**：首个站点返回后再多等 1.4 秒就出页，慢站不会拖住整页；剩下的结果由后台补齐。
-- **后台预热**：启动后定时用完整模式拉取首页和各分类填好缓存，用户访问基本是毫秒级（实测二次访问约 1~2ms）。
-- **缓存自动失效**：缓存 key 带站点指纹，增删改站点后自动换新，不会显示过期内容。
-- **爬虫并发安全**：每次执行脚本写独立临时文件，多爬虫同时跑不会互相覆盖。
-
----
-
-## 端口与网络
-
-容器只监听 `7812`，`-p 7812:7812` 已映射到宿主机。要让外网访问：
-
-1. **云服务器安全组**放行 TCP `7812`（阿里云/腾讯云控制台 → 安全组 → 入方向）
-2. 宿主机防火墙放行（如 `ufw allow 7812/tcp`）
-3. 家用宽带才需要路由器端口映射
-
-验证（用手机 4G 测，别在同一 WiFi）：
+数据全在挂载的 `/app/data`（或 compose 的 `./data`）。备份复制该目录即可；升级：
 
 ```bash
-curl -s -o /dev/null -w "%{http_code}\n" http://你的公网IP:7812/health
+docker compose pull
+docker compose up -d --force-recreate
 ```
 
-返回 `200` 即通。`000` 多半是安全组没放行。
-
-`/health` 会真的查一次数据库，不是只回固定值：
-
-```json
-{"status":"ok","db":"ok"}
-```
-
-数据库打不开或不可用时返回 **503** 与 `{"status":"degraded","db":"unreachable"}`，2 秒超时。镜像内置了 `HEALTHCHECK`，`docker ps` 的 STATUS 列会显示 `healthy` / `unhealthy`；用 compose 启动时 `docker compose ps` 同样能看出来。进程活着但库锁死这类情况，这里能第一时间暴露出来，而不是等用户报“页面一直转圈”。
-
-> 订阅地址默认自动探测 + 按你首次从外网访问时的 Host 校准。如果服务器有多个出口 IP，探测结果可能不准，此时加 `-e XQ_PUBLIC_BASE=http://你实际用的IP:7812` 固定下来。端口被映射（例如外部 65333 → 容器 7812）时也无需手填，用外部地址打开一次页面即可。
+会话与库都在数据卷里，重建容器不会丢账号、收藏和订阅方案。
 
 ---
 
-## 数据与备份
+## 许可证
 
-全部数据在 `/app/data`：
-
-```
-data/
-├── xiaoqibox.db      # 用户、邀请码、资源站、收藏、历史
-├── xiaoqibox.db-wal  # SQLite WAL
-├── session.key       # 会话密钥
-├── backup/           # 自动备份（见下）
-└── live/             # 直播缓存与播放列表
-```
-
-**自动备份**：服务每天会做一次维护——清理过期数据，执行 `VACUUM` 回收空间，然后用 `VACUUM INTO` 在 `data/backup/` 下生成一份快照，只保留最近 7 份。
-
-手动备份整个目录即可。
-
-## License
-
-MIT
+仅供学习与自用，请遵守当地法律法规与源站服务条款。

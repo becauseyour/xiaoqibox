@@ -1,21 +1,62 @@
-MIT License
+小七影视（xiaoqibox）使用许可与免责声明
 
-Copyright (c) 2026 XiaoQiBox
+Copyright (c) 2026 小七影视（xiaoqibox）作者
+项目主页：https://github.com/becauseyour/xiaoqibox
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+一、软件性质说明
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. 本项目仅提供一套可自建的「家庭自用」聚合与订阅管理程序（空壳/框架），
+   包括账号体系、配置管理、订阅输出、爬虫运行环境等技术能力。
+2. 本项目不内置、不出售、不运营任何受版权保护的影视、直播或音视频内容。
+3. 用户在使用过程中自行添加、配置或导入的采集站接口、直播源、爬虫脚本、
+   解析接口、节目单地址等，其数据与内容均来源于互联网上的第三方站点或
+   用户自己的来源，与本项目作者无关。
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+二、许可范围
+
+在遵守本许可全部条款的前提下，允许你：
+
+1. 在个人或家庭范围内使用、运行本软件；
+2. 为自用目的修改本软件的源代码或配置；
+3. 在满足「三、分发与修改时的义务」的前提下，复制、分发本软件的原版或修改版。
+
+本许可不授予你将本软件用于违法用途的权利，也不授予你对第三方内容的任何权利。
+
+三、分发与修改时的义务
+
+你分发、公开提供或再发布本软件（含修改版、二次开发版、基于本项目的衍生作品）时，必须同时做到：
+
+1. 明确注明来源：保留并展示本项目名称「小七影视 / xiaoqibox」及原始仓库地址
+   https://github.com/becauseyour/xiaoqibox；
+2. 保留本许可全文（或在明显位置提供可访问的完整副本）；
+3. 若你进行了修改，须在文档或关于页中简要说明主要改动，且不得将修改版伪称为
+   官方原版或由原作者维护；
+4. 不得删除、篡改或遮盖本软件中已有的版权声明、来源说明与免责声明。
+
+未履行上述义务的分发或再授权无效，原作者有权要求停止分发。
+
+四、内容与合规责任（重要）
+
+1. 你通过本软件访问、聚合、缓存、转发或播放的任何内容，均由你自行选择的数据源决定。
+2. 你应自行确保使用方式符合你所在地区的法律法规，以及相关内容提供方的服务条款。
+3. 因你配置的第三方源、爬虫、解析服务或对外提供服务，导致的版权侵权、邻接权纠纷、
+   行政处罚、民事赔偿或其他损失，均由实际使用人 / 部署人自行承担。
+4. 本项目作者不审核、不担保任何第三方源的合法性与可用性，也不对他人使用本软件
+   所造成的侵权或损害承担责任。
+
+五、无担保
+
+本软件按「现状（AS IS）」提供，不附带任何明示或默示担保，包括但不限于适销性、
+特定用途适用性、无侵权以及不间断运行的担保。使用风险由你自行承担。
+
+六、责任限制
+
+在法律允许的最大范围内，作者及贡献者不对因使用、无法使用或滥用本软件而产生的
+任何直接、间接、附带、特殊、惩罚性或后果性损失负责，包括但不限于数据丢失、
+业务中断、设备损坏或第三方索赔，即使已被告知可能发生此类损害。
+
+七、其他
+
+1. 若本许可的某一条款被有权机关认定为无效，不影响其余条款的效力。
+2. 继续使用、修改或分发本软件，即视为你已阅读并同意本许可。
+3. 本许可以中文文本为准。

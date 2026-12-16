@@ -4,6 +4,12 @@
 `latest` 跟随 `main` 分支，`x.y.z` 对应 Git tag `vx.y.z`。
 
 ## 未发布
+### 修复
+- **僵尸进程拖垮宿主机**：镜像入口改为 `tini` 作 PID 1，compose 增加 `init: true`。
+  健康检查 `curl`、爬虫超时后被杀的孙进程会挂到 PID 1；主进程若不回收
+  `SIGCHLD` 会累积上千僵尸，2 核机器 load 可飙到十几并引发高 iowait。
+  健康检查间隔由 30s 调整为 60s。
+
 ### 安全
 - Cookie 增加 `Secure` 标志，按 `r.TLS` 与 `X-Forwarded-Proto` 动态判断，
   纯 HTTP 部署不会因升级而登录失效。
@@ -48,7 +54,7 @@
 - 订阅 M3U 协商 gzip，1.34 MB → 178 KB。
 - 登录不再同步等待归属地查询，公网 IP 登录从 2.09s 降到 0.09s。
 
-### 修复
+### 修复（其它）
 - `resultCache.load` 的 `fn` panic 时，同 key 等待者不再永久阻塞。
 - 详情页缓存并发写导致的竞态。
 - 登录跳转只接受站内路径，挡掉反斜杠归一化与头注入。

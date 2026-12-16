@@ -47,20 +47,133 @@ Go 单二进制，SQLite 存储，无外部依赖，镜像约 25MB。家用流�
 
 ## 部署
 
-**推荐用 compose**（仓库里的 `docker-compose.yml` 已打开 `init: true`，会回收健康检查 / 爬虫产生的僵尸进程；镜像内也自带 tini 双保险）。
+提供两种部署方式，任选其一即可。镜像地址统一为：
 
-```bash
-# 拉最新镜像并后台启动（在含 docker-compose.yml 的目录执行）
-docker compose pull
-docker compose up -d
+```text
+ghcr.io/becauseyour/xiaoqibox:latest
 ```
 
-没有 compose 文件时，可直接：
+> **进程回收（重要）**：健康检查会周期性起 `curl`，爬虫超时也会杀子进程。部署时务必使用 **compose 的 `init: true`**，或 **`docker run --init`**。官方镜像 ENTRYPOINT 已内置 tini，再加一层 init 做双保险，避免僵尸进程拖垮宿主机。
+
+---
+
+### 方式一：Docker Compose（推荐）
+
+适合长期运行、方便升级和改配置。
+
+#### 需要的文件
+
+在宿主机新建一个目录（例如 `/www/wwwroot/docker/xiaoqibox`），至少准备：
+
+| 文件 / 目录 | 是否必须 | 说明 |
+|---|---|---|
+| `docker-compose.yml` | **必须** | 服务定义；可直接用仓库根目录那份 |
+| `data/` | 建议提前建好 | 挂载到容器 `/app/data`，存数据库、缓存、密钥 |
+
+可选：从仓库复制现成 compose：
 
 ```bash
+mkdir -p /www/wwwroot/docker/xiaoqibox/data
+cd /www/wwwroot/docker/xiaoqibox
+curl -fsSL -o docker-compose.yml \
+  https://raw.githubusercontent.com/becauseyour/xiaoqibox/main/docker-compose.yml
+```
+
+仓库里的 `docker-compose.yml` 已包含：
+
+- `image: ghcr.io/becauseyour/xiaoqibox:latest`
+- `init: true`（回收僵尸进程）
+- 端口 `7812:7812`
+- 数据卷 `./data:/app/data`
+- 健康检查（60s）、日志轮转、常用环境变量注释
+
+若你手写 compose，最小可用示例如下：
+
+```yaml
+services:
+  xiaoqibox:
+    image: ghcr.io/becauseyour/xiaoqibox:latest
+    container_name: xiaoqibox
+    restart: unless-stopped
+    init: true
+    ports:
+      - "7812:7812"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - TZ=Asia/Shanghai
+      - SERVER_PORT=7812
+      # - XQ_ADMIN_PASSWORD=换成你自己的密码   # 仅首次创建管理员时生效
+      # - XQ_PUBLIC_BASE=http://你的公网IP:7812
+```
+
+#### 步骤
+
+```bash
+# 1）进入放 compose 的目录
+cd /www/wwwroot/docker/xiaoqibox
+
+# 2）数据目录权限（容器内是非 root 用户 app）
+mkdir -p data
+chmod 777 data
+# 或改用命名卷，见下方「数据目录权限」
+
+# 3）拉镜像并启动
+docker compose pull
+docker compose up -d
+
+# 4）看是否 healthy
+docker compose ps
+docker compose logs -f --tail=50
+```
+
+浏览器打开：`http://你的IP:7812`。
+
+#### 升级（换新镜像、清掉旧容器）
+
+```bash
+cd /www/wwwroot/docker/xiaoqibox
+docker compose pull
+docker compose up -d --force-recreate
+```
+
+数据在 `./data` 里，重建容器不会丢库。
+
+#### 停止 / 卸载（不删数据）
+
+```bash
+docker compose down          # 停并删容器，保留 ./data
+# docker compose down -v     # 若用了命名卷且确定要清空数据再用
+```
+
+---
+
+### 方式二：docker run（一条命令）
+
+不依赖 compose 文件，适合临时试跑或脚本部署。
+
+#### 需要准备
+
+| 项 | 是否必须 | 说明 |
+|---|---|---|
+| Docker 引擎 | **必须** | 已安装并可执行 `docker` |
+| 数据目录 | **必须** | 例如 `/www/wwwroot/docker/xiaoqibox/data`，用于 `-v` 挂载 |
+| compose 文件 | 不需要 | 本方式不用 |
+
+#### 步骤
+
+```bash
+# 1）数据目录
+mkdir -p /www/wwwroot/docker/xiaoqibox/data
+chmod 777 /www/wwwroot/docker/xiaoqibox/data
+
+# 2）拉最新镜像
 docker pull ghcr.io/becauseyour/xiaoqibox:latest
+
+# 3）若旧容器还在，先去掉（数据在卷里，不会丢）
 docker rm -f xiaoqibox 2>/dev/null || true
 
+# 4）启动（务必带 --init）
 docker run -d \
   --name xiaoqibox \
   --restart unless-stopped \
@@ -68,23 +181,56 @@ docker run -d \
   -p 7812:7812 \
   -v /www/wwwroot/docker/xiaoqibox/data:/app/data \
   -e TZ=Asia/Shanghai \
+  -e SERVER_PORT=7812 \
   ghcr.io/becauseyour/xiaoqibox:latest
+
+# 可选环境变量示例（需要时加在上一行镜像名之前）：
+#   -e XQ_ADMIN_PASSWORD=换成你自己的密码 \
+#   -e XQ_PUBLIC_BASE=http://你的公网IP:7812 \
+
+# 5）确认状态
+docker ps --filter name=xiaoqibox
+docker logs -f --tail=50 xiaoqibox
 ```
 
-> **务必带 `--init`（或 compose 里的 `init: true`）**。健康检查会周期性起 `curl`，爬虫超时也会杀子进程；没有 init 回收时，僵尸进程会越积越多，把宿主机负载打高。当前官方镜像 ENTRYPOINT 已用 tini，再加一层 init 做双保险。
+浏览器打开：`http://你的IP:7812`。
 
-**已在跑旧容器要升级**（清僵尸 + 换新镜像）：
+#### 升级
 
 ```bash
 docker pull ghcr.io/becauseyour/xiaoqibox:latest
-docker compose up -d --force-recreate
-# 若当初是 docker run 起的：
-# docker rm -f xiaoqibox && 再执行上面的 docker run（务必保留 --init）
+docker rm -f xiaoqibox
+# 再执行上面的 docker run（保留同一数据目录和 --init）
 ```
 
-打开 `http://你的IP:7812`。
+#### 停止 / 卸载（不删数据）
 
-> **数据目录权限**：容器以非 root 用户 `app` 运行。如果你先 `mkdir` 了宿主机目录再挂载，它默认属 `root`，容器会报 `unable to open database file: out of memory (14)`（SQLite 把「没权限」错报成内存不足）。执行 `chmod 777 /www/wwwroot/docker/xiaoqibox/data`，或改用命名卷 `-v xiaoqibox-data:/app/data`（Docker 会自动继承镜像内属主，最省事）。
+```bash
+docker stop xiaoqibox
+docker rm xiaoqibox
+# 数据仍在 /www/wwwroot/docker/xiaoqibox/data
+```
+
+---
+
+### 数据目录权限
+
+容器以非 root 用户 `app` 运行。若你先 `mkdir` 了宿主机目录再挂载，默认属主往往是 `root`，容器可能报：
+
+```text
+unable to open database file: out of memory (14)
+```
+
+（SQLite 常把「没写权限」误报成内存不足。）
+
+处理任选其一：
+
+- `chmod 777 /你的数据目录`
+- 改用 **命名卷**（Docker 会按镜像内属主创建，最省事）  
+  - compose：`volumes: - xiaoqibox-data:/app/data`  
+  - run：`-v xiaoqibox-data:/app/data`
+
+---
 
 ### 首次登录（重要）
 

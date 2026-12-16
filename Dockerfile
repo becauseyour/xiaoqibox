@@ -21,8 +21,10 @@ RUN go build -trimpath \
 # ---------- 运行阶段 ----------
 FROM alpine:3.22
 
-# node 用于执行 JS 爬虫脚本（Python 爬虫用系统的 python3，没有时可用 XQ_SPIDER_DOCKER 借容器）
-RUN apk add --no-cache ca-certificates tzdata curl nodejs python3 && \
+# tini：作为 PID 1 回收僵尸进程（健康检查 curl、爬虫超时后被杀的孙进程等）
+# 若主进程自己当 PID 1 且不处理 SIGCHLD，子进程退出会变成僵尸，堆积后拖垮宿主机调度。
+# node/python3：执行 JS/Python 爬虫；精简部署可用 XQ_SPIDER_DOCKER 借容器。
+RUN apk add --no-cache ca-certificates tzdata curl tini nodejs python3 && \
     addgroup -S app && adduser -S -G app app
 
 ENV TZ=Asia/Shanghai \
@@ -37,7 +39,9 @@ USER app
 VOLUME ["/app/data"]
 EXPOSE 7812
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+# 间隔略放宽，降低无意义的 curl 频率；真正查库的 /health 仍保留
+HEALTHCHECK --interval=60s --timeout=5s --start-period=30s --retries=3 \
   CMD curl -fsS "http://127.0.0.1:${SERVER_PORT}/health" || exit 1
 
-ENTRYPOINT ["/app/xiaoqibox"]
+# tini 作 PID 1，再拉起业务进程；-- 之后是真实入口
+ENTRYPOINT ["/sbin/tini", "--", "/app/xiaoqibox"]

@@ -89,6 +89,33 @@ func (s *Server) handleTVBoxConfig(c *Ctx) {
 	writeJSON(c, http.StatusOK, s.buildTVBoxConfig(u, nil))
 }
 
+// tvboxListTTL 是 OK影视/TVBox 列表与搜索结果的短缓存时长。
+//
+// 这类请求在客户端里非常密集：切首页、翻页、搜索框输入都会打 /tvbox/api。
+// 之前每次都原样透传到资源站，客户端一多就把上游拖慢，甚至触发源站限流。
+// 列表/搜索结果在几十秒内基本不变，短缓存能挡掉绝大部分重复请求；详情
+// 不走这层缓存，因为播放地址可能带时效签名。
+const tvboxListTTL = 20 * time.Second
+
+// tvboxAPICacheable 判断这个苹果CMS 接口能否安全缓存。
+// 只缓存列表/搜索这类只读结果，detail 留给原有的播放地址解析缓存处理。
+func tvboxAPICacheable(ac string) bool {
+	switch strings.ToLower(strings.TrimSpace(ac)) {
+	case "list", "videolist", "search":
+		return true
+	default:
+		return false
+	}
+}
+
+// tvboxAPICacheKey 生成缓存键。
+// 不把 token 放进去：鉴权已经通过，不同订阅用户共享同一份上游结果，能
+// 避免一个客户端刷列表把上游打穿。站点地址进 key，是为了改 API 后旧缓存
+// 自动失效，不会等 20 秒才生效。
+func tvboxAPICacheKey(site *store.Site, params url.Values) string {
+	return "api|" + site.Name + "|" + site.API + "|" + params.Encode()
+}
+
 // handleTVBoxAPI 兼容苹果CMS的 JSON 接口，供 TVBox/OK影视 调用。
 // 参数原样转发到指定资源站；详情请求会把分享页地址解析成 m3u8 直链。
 func (s *Server) handleTVBoxAPI(c *Ctx) {
@@ -125,6 +152,19 @@ func (s *Server) handleTVBoxAPI(c *Ctx) {
 		params.Set("ac", "list")
 	}
 
+	// 列表/搜索先查短缓存。命中时直接返回，不再连资源站，
+	// 这是 OK影视首页和搜索变快的关键一步。
+	cacheKey := ""
+	if tvboxAPICacheable(params.Get("ac")) {
+		cacheKey = tvboxAPICacheKey(&ref, params)
+		if cached, ok := tvboxCache.get(cacheKey); ok {
+			c.W.Header().Set("Content-Type", "application/json; charset=utf-8")
+			c.W.Header().Set("X-XQ-Cache", "HIT")
+			_, _ = c.W.Write([]byte(cached))
+			return
+		}
+	}
+
 	// 爬虫站点：本地执行脚本并翻译成苹果CMS 格式，客户端无感
 	if ref.Kind == store.SiteKindSpider {
 		s.serveSpiderAsCMS(c, ref, params)
@@ -149,6 +189,12 @@ func (s *Server) handleTVBoxAPI(c *Ctx) {
 	if err != nil {
 		writeJSON(c, http.StatusBadGateway, map[string]any{"code": 0, "msg": "read error"})
 		return
+	}
+
+	// 只缓存上游原始列表/搜索结果；detail 的 body 后面会被改写成直链，
+	// 不能混进这层短缓存，否则不同影片的播放地址会串。
+	if cacheKey != "" {
+		tvboxCache.set(cacheKey, string(body), tvboxListTTL)
 	}
 
 	// 详情请求：把分享页播放地址替换为解析后的直链，否则 TVBox 播不了

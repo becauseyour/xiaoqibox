@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"compress/gzip"
 	"embed"
 	"fmt"
@@ -509,8 +510,20 @@ func (s *Server) render(c *Ctx, page string, data map[string]any) {
 		layout = "admin_base.html"
 	}
 	c.W.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := t.ExecuteTemplate(c.W, layout, base); err != nil {
+	// 先渲染到内存再一次性写出。
+	//
+	// 直接写 c.W 的后果是：模板执行到一半出错（比如某个字段是 nil 却访问了
+	// 它的子字段），已经写出去的半截 HTML 收不回来，浏览器拿到的是「导航栏
+	// 正常、内容戛然而止」的页面——用户以为站点坏了，看日志才发现是模板错。
+	// 缓冲之后能在出错时换成完整可读的错误页，并且状态码也来得及改成 500。
+	var buf bytes.Buffer
+	if err := t.ExecuteTemplate(&buf, layout, base); err != nil {
 		logx.Errorf("模板渲染失败", logx.Fields{"page": page, "err": err})
+		s.renderError(c.W, c.R, http.StatusInternalServerError, "页面渲染失败，请稍后重试")
+		return
+	}
+	if _, err := c.W.Write(buf.Bytes()); err != nil {
+		logx.Warnf("响应写出失败", logx.Fields{"page": page, "err": err})
 	}
 }
 

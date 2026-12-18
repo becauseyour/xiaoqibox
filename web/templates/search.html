@@ -5,6 +5,7 @@
   {{end}}
 </div>
 
+{{if and .Keyword .Degraded}}<div class="notice warn">{{.HealthTotal}} 个资源站中有 {{.Degraded}} 个暂时无响应，结果可能不全。</div>{{end}}
 {{if .Keyword}}
   <div class="sec-head"><h2>「{{.Keyword}}」的搜索结果</h2><span class="muted">{{len .Items}} 条</span></div>
 {{else if .Cat}}

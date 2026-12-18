@@ -1,5 +1,6 @@
 {{define "content"}}
 {{if .Announcement}}<div class="notice">{{.Announcement}}</div>{{end}}
+{{if .Degraded}}<div class="notice warn">{{.HealthTotal}} 个资源站中有 {{.Degraded}} 个暂时无响应，结果可能不全，稍后再试。</div>{{end}}
 
 <section class="hero">
   <div class="hero-text">

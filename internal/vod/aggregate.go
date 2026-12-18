@@ -26,6 +26,10 @@ type Result struct {
 // Aggregator 多站并发聚合。
 type Aggregator struct {
 	Client *Client
+
+	// 站点健康度计数。见 health.go。
+	hmu    sync.Mutex
+	health map[string]*siteHealth
 }
 
 // NewAggregator 创建聚合器。
@@ -39,19 +43,35 @@ const perSiteTimeout = 6 * time.Second
 const softWait = 1400 * time.Millisecond
 
 type siteItem struct {
-	idx int
-	res []Result
+	idx  int
+	res  []Result
+	name string // 站点名，用于记健康度
+	err  error  // 出错时有值，供健康度统计留证据
 }
 
 // collect 收集各站结果。
 // soft>0：拿到首份结果后只再等 soft 时长，随后用已到结果立即返回（用户请求模式）。
 // soft==0：等到全部站点返回或 ctx 结束（后台预热模式，结果最全）。
 func collect(ctx context.Context, ch <-chan siteItem, n int, soft time.Duration) [][]Result {
+	return collectWith(ctx, ch, n, soft, nil)
+}
+
+// collectWith 与 collect 相同，但把每个站点的成功/失败记到 onResult。
+//
+// 健康度统计放在这里而不是各分支自己做：失败分支有 7 处，分散着写迟早
+// 漏掉一处，而结果最终都要经过 collect 汇合，这里是最不容易漏的位置。
+func collectWith(ctx context.Context, ch <-chan siteItem, n int, soft time.Duration, onResult func(siteItem)) [][]Result {
 	buckets := make([][]Result, n)
 	if n == 0 {
 		return buckets
 	}
 	got := 0
+	// 记一次结果：成功即 err==nil 且没有「中途放弃」的标记。
+	report := func(it siteItem) {
+		if onResult != nil {
+			onResult(it)
+		}
+	}
 	// 先等第一份结果（或一个都没有但上下文结束）
 	select {
 	case it, ok := <-ch:
@@ -60,6 +80,7 @@ func collect(ctx context.Context, ch <-chan siteItem, n int, soft time.Duration)
 			return buckets
 		}
 		buckets[it.idx] = it.res
+		report(it)
 		got++
 	case <-ctx.Done():
 		return buckets
@@ -73,6 +94,7 @@ func collect(ctx context.Context, ch <-chan siteItem, n int, soft time.Duration)
 					return buckets
 				}
 				buckets[it.idx] = it.res
+				report(it)
 				got++
 			case <-ctx.Done():
 				return buckets
@@ -90,6 +112,7 @@ func collect(ctx context.Context, ch <-chan siteItem, n int, soft time.Duration)
 				return buckets
 			}
 			buckets[it.idx] = it.res
+			report(it)
 			got++
 		case <-timer.C:
 			// 收尾时必须判断 channel 是否已关闭：关闭后的 channel 永远可读
@@ -102,6 +125,7 @@ func collect(ctx context.Context, ch <-chan siteItem, n int, soft time.Duration)
 						return buckets
 					}
 					buckets[it.idx] = it.res
+					report(it)
 					got++
 				default:
 					return buckets
@@ -162,18 +186,18 @@ func (a *Aggregator) search(ctx context.Context, sites []SiteRef, wd string, sof
 				list, err = a.Client.Search(ctx2, s.API, wd)
 			}
 			if err != nil {
-				ch <- siteItem{idx: i}
+				ch <- siteItem{idx: i, name: s.Name, err: err}
 				return
 			}
 			out := make([]Result, 0, len(list))
 			for _, v := range list {
 				out = append(out, Result{Site: s.Name, Vod: v})
 			}
-			ch <- siteItem{idx: i, res: out}
+			ch <- siteItem{idx: i, name: s.Name, res: out}
 		}(i, s)
 	}
 	go func() { wg.Wait(); close(ch) }()
-	return merge(collect(ctx, ch, len(sites), soft))
+	return merge(collectWith(ctx, ch, len(sites), soft, a.reporter()))
 }
 
 // Home 并发拉取各站首页第一页。
@@ -204,14 +228,17 @@ func (a *Aggregator) home(ctx context.Context, sites []SiteRef, perSite int, sof
 				defer cancel2()
 				_, list, err := s.Spider.Home(ctx2, 1)
 				if err != nil {
-					ch <- siteItem{idx: i}
+					ch <- siteItem{idx: i, name: s.Name, err: err}
 					return
 				}
 				items = list
 			} else {
 				pg, err := a.Client.List(ctx2, s.API, "", 1)
 				if err != nil || pg == nil {
-					ch <- siteItem{idx: i}
+					if err == nil {
+						err = errNilPage
+					}
+					ch <- siteItem{idx: i, name: s.Name, err: err}
 					return
 				}
 				items = pg.List
@@ -223,11 +250,11 @@ func (a *Aggregator) home(ctx context.Context, sites []SiteRef, perSite int, sof
 				}
 				out = append(out, Result{Site: s.Name, Vod: v})
 			}
-			ch <- siteItem{idx: i, res: out}
+			ch <- siteItem{idx: i, name: s.Name, res: out}
 		}(i, s)
 	}
 	go func() { wg.Wait(); close(ch) }()
-	return merge(collect(ctx, ch, len(sites), soft))
+	return merge(collectWith(ctx, ch, len(sites), soft, a.reporter()))
 }
 
 // Category 拉取各站某分类的列表。
@@ -254,7 +281,7 @@ func (a *Aggregator) category(ctx context.Context, sites []SiteRef, cat string, 
 				defer cancel2()
 				classes, list, err := s.Spider.Home(c2, 1)
 				if err != nil {
-					ch <- siteItem{idx: i}
+					ch <- siteItem{idx: i, name: s.Name, err: err}
 					return
 				}
 				typeID := pickCategory(classes, cat)
@@ -267,29 +294,34 @@ func (a *Aggregator) category(ctx context.Context, sites []SiteRef, cat string, 
 				for _, v := range list {
 					out = append(out, Result{Site: s.Name, Vod: v})
 				}
-				ch <- siteItem{idx: i, res: out}
+				ch <- siteItem{idx: i, name: s.Name, res: out}
 				return
 			}
 			cats, err := a.Client.Categories(ctx2, s.API)
 			if err != nil {
-				ch <- siteItem{idx: i}
+				ch <- siteItem{idx: i, name: s.Name, err: err}
 				return
 			}
 			typeID := pickCategory(cats, cat)
 			if typeID == "" {
-				ch <- siteItem{idx: i}
+				// 站点正常响应，只是没有这个分类。算成功，但把原因记下来，
+				// 免得管理员看到「全部失败」却查不到任何错误。
+				ch <- siteItem{idx: i, name: s.Name, err: errNoCategory}
 				return
 			}
 			pg, err := a.Client.List(ctx2, s.API, typeID, page)
 			if err != nil || pg == nil {
-				ch <- siteItem{idx: i}
+				if err == nil {
+					err = errNilPage
+				}
+				ch <- siteItem{idx: i, name: s.Name, err: err}
 				return
 			}
 			out := make([]Result, 0, len(pg.List))
 			for _, v := range pg.List {
 				out = append(out, Result{Site: s.Name, Vod: v})
 			}
-			ch <- siteItem{idx: i, res: out}
+			ch <- siteItem{idx: i, name: s.Name, res: out}
 		}(i, s)
 	}
 	go func() { wg.Wait(); close(ch) }()

@@ -40,6 +40,15 @@ func (s *Server) handleAdminDashboard(c *Ctx) {
 	}
 
 	schemaVer, _ := s.st.SchemaVersion()
+	// 站点健康度：按成功率升序，最差的排前面。管理员看这列就知道
+	// 「用户说搜不到东西」是哪个源出的问题。
+	health := s.vods.HealthSnapshot()
+	unhealthy := 0
+	for _, h := range health {
+		if h.Stale {
+			unhealthy++
+		}
+	}
 	data := map[string]any{
 		"UserCount":     len(users),
 		"ActiveCount":   active,
@@ -52,6 +61,8 @@ func (s *Server) handleAdminDashboard(c *Ctx) {
 		"Logs":          logs,
 		"Base":          s.PublicBase(),
 		"SchemaVersion": schemaVer,
+		"SiteHealth":    health,
+		"Unhealthy":     unhealthy,
 	}
 	s.render(c, "admin_dashboard", data)
 }

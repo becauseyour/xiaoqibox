@@ -23,11 +23,14 @@ func (s *Server) handleHome(c *Ctx) {
 		return s.vods.Home(ctx, sites, 20)
 	})
 
+	failed, total := s.vods.Degraded()
 	data := map[string]any{
 		"Items":        items,
 		"SiteCount":    len(sites),
 		"Categories":   vod.Categories,
 		"Announcement": s.st.Setting("announcement", ""),
+		"Degraded":     failed,
+		"HealthTotal":  total,
 	}
 	s.render(c, "home", data)
 }
@@ -45,6 +48,9 @@ func (s *Server) handleSearch(c *Ctx) {
 		defer cancel()
 		return s.vods.Search(ctx, s.siteRefs(), wd)
 	})
+	// 部分源没响应时告诉用户一声：否则「怎么只搜到 2 条」会被当成站坏了。
+	failed, total := s.vods.Degraded()
+	data["Degraded"], data["HealthTotal"] = failed, total
 	s.render(c, "search", data)
 }
 
